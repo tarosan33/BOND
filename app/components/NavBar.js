@@ -8,15 +8,18 @@
 // ログイン中は、未読のチャットがある件数と、自分の募集に届いた新着の
 // 参加希望件数を数秒おきに取得し、「参加希望」リンクの横に
 // （合計の）件数バッジとして表示する。
+// 未読チャットの件数が増えたとき（＝新着メッセージが届いたとき）は、
+// 今どの画面を見ていても気づけるように、ここから通知（トースト）も出す。
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { getMyApplicationIds, getUnreadApplicationIds } from "@/lib/chat";
 import {
   getApplicationsLastReadAt,
   getNewApplicationCount,
 } from "@/lib/applications";
+import Toast from "@/app/components/Toast";
 
 export default function NavBar() {
   // 現在ログイン中のユーザー情報（未ログインなら null）
@@ -25,6 +28,11 @@ export default function NavBar() {
   const [unreadCount, setUnreadCount] = useState(0);
   // 自分の募集に届いた、まだ確認していない参加希望の件数
   const [newApplicationCount, setNewApplicationCount] = useState(0);
+  const [toastMessage, setToastMessage] = useState("");
+  // 直前に確認した未読件数を覚えておき、「増えたとき」だけ通知を出すために使う
+  // （null は「まだ一度も確認していない」の意味。ページを開いた直後に
+  // 前から未読だった分をすべて通知してしまわないようにするため）
+  const previousUnreadCountRef = useRef(null);
 
   useEffect(() => {
     // ページを開いたときに、今のログイン状態を取得する
@@ -47,6 +55,7 @@ export default function NavBar() {
     if (!user) {
       setUnreadCount(0);
       setNewApplicationCount(0);
+      previousUnreadCountRef.current = null;
       return;
     }
 
@@ -60,6 +69,15 @@ export default function NavBar() {
       const newCount = await getNewApplicationCount(user.id, lastReadAt);
 
       if (!isCancelled) {
+        // 直前に確認した件数より増えていたら、新着メッセージの通知を出す
+        if (
+          previousUnreadCountRef.current !== null &&
+          unreadIds.size > previousUnreadCountRef.current
+        ) {
+          setToastMessage("新着メッセージが届きました");
+        }
+        previousUnreadCountRef.current = unreadIds.size;
+
         setUnreadCount(unreadIds.size);
         setNewApplicationCount(newCount);
       }
@@ -84,6 +102,7 @@ export default function NavBar() {
 
   return (
     <nav className="navbar">
+      <Toast message={toastMessage} onDone={() => setToastMessage("")} />
       <Link href="/" className="navbar-brand">
         BOND
       </Link>

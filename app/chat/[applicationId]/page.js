@@ -14,6 +14,7 @@ import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
 import { markApplicationAsRead } from "@/lib/chat";
+import Toast from "@/app/components/Toast";
 
 export default function ChatPage() {
   const router = useRouter();
@@ -27,6 +28,7 @@ export default function ChatPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSending, setIsSending] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const [toastMessage, setToastMessage] = useState("");
   // 参加希望が見つからない・自分に関係ないチャットだった場合に true にする
   const [accessDenied, setAccessDenied] = useState(false);
 
@@ -147,6 +149,7 @@ export default function ChatPage() {
     }
 
     setNewMessage("");
+    setToastMessage("送信しました");
     await fetchMessages(currentUserId);
   }
 
@@ -168,6 +171,7 @@ export default function ChatPage() {
 
   return (
     <div className="card">
+      <Toast message={toastMessage} onDone={() => setToastMessage("")} />
       <h1>{postTitle ? `「${postTitle}」のチャット` : "チャット"}</h1>
       <p className="post-meta">相手: {partnerName}</p>
 

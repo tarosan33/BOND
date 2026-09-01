@@ -25,6 +25,7 @@ import { getYoutubeEmbedUrl } from "@/lib/youtube";
 import { PART_OPTIONS, getRegionByPrefecture } from "@/lib/constants";
 import AreaSelect from "@/app/components/AreaSelect";
 import GenreCheckboxes from "@/app/components/GenreCheckboxes";
+import Toast from "@/app/components/Toast";
 
 export default function PostsPage() {
   const router = useRouter();
@@ -37,6 +38,7 @@ export default function PostsPage() {
   // 参加希望ボタンを押してから応答が返るまでのあいだ、二重送信を防ぐ
   const [applyingPostId, setApplyingPostId] = useState(null);
   const [errorMessage, setErrorMessage] = useState("");
+  const [toastMessage, setToastMessage] = useState("");
 
   // 絞り込み条件。パート・エリアは「未選択=すべて」、ジャンルは複数選択可。
   const [filterPart, setFilterPart] = useState("");
@@ -125,6 +127,7 @@ export default function PostsPage() {
     }
 
     setAppliedPostIds((prev) => new Set(prev).add(postId));
+    setToastMessage("参加希望を送りました");
   }
 
   // 自分の投稿のパート状態を変更したときの処理。
@@ -194,6 +197,7 @@ export default function PostsPage() {
 
   return (
     <div className="card">
+      <Toast message={toastMessage} onDone={() => setToastMessage("")} />
       <h1>メンバー募集一覧</h1>
       <div className="button-row">
         <Link href="/posts/new" className="button">
