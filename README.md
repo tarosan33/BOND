@@ -1,36 +1,344 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# BOND（MVP・機能① ユーザー登録・ログイン・プロフィール作成）
 
-## Getting Started
+バンドマン専用マッチングアプリ「BOND」のMVP最初の一歩です。
+このバージョンでは、以下だけができます。
 
-First, run the development server:
+- メールアドレス・パスワードでの新規登録
+- ログイン／ログアウト
+- 自分のプロフィール（表示名・パート・ジャンル・活動エリア）の登録・編集
+
+プロジェクト全体の要件は `../requirements.md` を参照してください。
+
+---
+
+## 1. 事前準備: Supabaseプロジェクトを作る（無料）
+
+1. https://supabase.com にアクセスし、無料アカウントを作成する。
+2. 「New Project」から新しいプロジェクトを作成する（データベースのパスワードは自分で控えておく）。
+3. プロジェクト作成後、左メニューの **Project Settings → API** を開く。
+   - `Project URL` をコピー → 後で `NEXT_PUBLIC_SUPABASE_URL` に使う
+   - `anon public` キーをコピー → 後で `NEXT_PUBLIC_SUPABASE_ANON_KEY` に使う
+
+## 2. Supabaseにプロフィール用のテーブルを作る
+
+Supabaseの画面左メニューから **SQL Editor** を開き、以下のSQLを貼り付けて実行する。
+
+> 注: この機能①のSQLは、機能②で一部変更します（`genre` 列を複数選択できる `genres` に変更し、
+> プロフィールの閲覧範囲を広げます）。変更用のSQLは「7.1」にまとめてあるので、
+> ここはそのまま実行して構いません。
+
+```sql
+-- プロフィール情報を保存するテーブル
+create table profiles (
+  id uuid primary key references auth.users (id) on delete cascade,
+  display_name text,
+  part text,
+  genre text,
+  area text,
+  updated_at timestamptz default now()
+);
+
+-- 行単位のアクセス制御を有効にする（他人のデータを勝手に読み書きさせないため）
+alter table profiles enable row level security;
+
+-- 自分のプロフィールだけ読める
+create policy "profiles are viewable by owner"
+  on profiles for select
+  using (auth.uid() = id);
+
+-- 自分のプロフィールだけ作成できる
+create policy "profiles are insertable by owner"
+  on profiles for insert
+  with check (auth.uid() = id);
+
+-- 自分のプロフィールだけ更新できる
+create policy "profiles are updatable by owner"
+  on profiles for update
+  using (auth.uid() = id);
+```
+
+> 補足: 「メンバー募集の一覧」など今後の機能では他人のプロフィールも見えるようにする必要があるが、
+> それは機能②以降で改めて設計・変更する。現時点では「本人のみ読み書き可能」が最も安全な設定。
+
+Supabaseの認証設定で、デフォルトではメール確認（確認メールのクリック）が必要です。
+開発中に確認メールを省略したい場合は、**Authentication → Providers → Email** で
+「Confirm email」をオフにしてください（本番運用では有効にすることを推奨します）。
+
+## 3. アプリ側の環境変数を設定する
+
+このフォルダ（`bond-app`）で以下を実行する。
+
+```bash
+cp .env.local.example .env.local
+```
+
+`.env.local` を開いて、手順1でコピーした値に書き換える。
+
+```
+NEXT_PUBLIC_SUPABASE_URL=https://xxxxxxxxxxxx.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=あなたのanonキー
+```
+
+## 4. 依存パッケージのインストール（初回のみ）
+
+```bash
+npm install
+```
+
+## 5. 開発サーバーを起動する
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+ブラウザで http://localhost:3000 を開く。
 
-You can start editing the page by modifying `app/page.js`. The page auto-updates as you edit the file.
+## 6. 動作確認の手順（機能①）
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. トップページ（`/`）で「新規登録」を押す。
+2. メールアドレスとパスワード（6文字以上）を入力して登録する。
+   - Supabaseの「Confirm email」をオンのままにしている場合は、届いた確認メールのリンクを踏むまでログインできない。
+3. 登録できると自動的に `/profile` に移動するので、表示名・パート・ジャンル・活動エリアを入力して「保存する」を押す。
+4. 画面右上のナビゲーションから一度ログアウトし、「ログイン」から同じメールアドレス・パスワードで再ログインする。
+5. `/profile` を開き直し、さきほど保存した内容がそのまま表示されれば成功。
 
-## Learn More
+---
 
-To learn more about Next.js, take a look at the following resources:
+## 7. 機能②（前半）: メンバー募集の投稿・一覧・YouTube埋め込み・パート募集状態
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+機能①に加えて、以下ができるようになります。
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+- メンバー募集の投稿（タイトル・ジャンル（複数選択）・エリア・詳細・参考YouTube URL）
+- 募集したいパートを複数選び、それぞれ「募集中／決定済み」の状態を設定
+- 全員の募集投稿の一覧表示（YouTube埋め込み・パートの状態バッジ付き）
+- **自分の投稿だけ**、後からパートの状態を「募集中 ⇄ 決定済み」に変更できる
 
-## Deploy on Vercel
+参加希望やホストとのチャット機能は、次の段階（機能②後半）で追加します。
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+### 7.1 Supabaseにテーブルを追加・変更する
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+**Supabaseの SQL Editor** で、以下のSQLをまとめて実行してください。
+
+> このSQLは、**まだ機能②のSQLを実行していない場合でも、以前の版をすでに実行してしまった場合でも**、
+> どちらでもそのまま実行できるように書いてあります（古いテーブルがあれば作り直します）。
+> `recruit_posts` に入っているのは動作確認用のデータだけなので、作り直しても問題ありません。
+> ユーザーアカウントとプロフィールは消えません。
+
+```sql
+-- ===== 機能②: メンバー募集投稿 =====
+-- 以前の版を実行済みの場合にそなえて、いったん作り直す。
+-- （parts が posts を参照しているので、parts から先に消す）
+drop table if exists recruit_post_parts;
+drop table if exists recruit_posts;
+
+-- 募集投稿の本体
+create table recruit_posts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  title text not null,
+  genres text[] not null default '{}',  -- ジャンルは複数選べるので配列で持つ
+  area text,                            -- 都道府県名を1つ（例: 東京都）
+  youtube_url text,
+  description text,
+  created_at timestamptz default now()
+);
+
+alter table recruit_posts enable row level security;
+
+-- ログインしていれば誰でも一覧を見られる
+-- （"to authenticated" が「ログイン済みの人だけ」を表すSupabase推奨の書き方）
+create policy "recruit_posts are viewable by authenticated users"
+  on recruit_posts for select
+  to authenticated
+  using (true);
+
+-- 自分の投稿だけ作成できる
+create policy "recruit_posts are insertable by owner"
+  on recruit_posts for insert
+  to authenticated
+  with check (auth.uid() = user_id);
+
+-- 募集パートごとの状態（1つの投稿に対して複数行できる）
+create table recruit_post_parts (
+  id uuid primary key default gen_random_uuid(),
+  post_id uuid not null references recruit_posts (id) on delete cascade,
+  part text not null,
+  status text not null default 'open' check (status in ('open', 'filled'))
+);
+
+alter table recruit_post_parts enable row level security;
+
+-- ログインしていれば誰でもパートの状態を見られる
+create policy "recruit_post_parts are viewable by authenticated users"
+  on recruit_post_parts for select
+  to authenticated
+  using (true);
+
+-- 自分の投稿に対してだけパートの行を追加できる
+create policy "recruit_post_parts are insertable by post owner"
+  on recruit_post_parts for insert
+  to authenticated
+  with check (
+    exists (
+      select 1 from recruit_posts
+      where recruit_posts.id = recruit_post_parts.post_id
+      and recruit_posts.user_id = auth.uid()
+    )
+  );
+
+-- 自分の投稿に対してだけ、あとから状態（募集中／決定済み）を変更できる
+-- using   = 「どの行を変更してよいか」
+-- with check = 「変更した結果の行が条件を満たしているか」
+create policy "recruit_post_parts are updatable by post owner"
+  on recruit_post_parts for update
+  to authenticated
+  using (
+    exists (
+      select 1 from recruit_posts
+      where recruit_posts.id = recruit_post_parts.post_id
+      and recruit_posts.user_id = auth.uid()
+    )
+  )
+  with check (
+    exists (
+      select 1 from recruit_posts
+      where recruit_posts.id = recruit_post_parts.post_id
+      and recruit_posts.user_id = auth.uid()
+    )
+  );
+
+-- 検索を速くするための索引（投稿が増えたときの備え）
+create index if not exists recruit_post_parts_post_id_idx
+  on recruit_post_parts (post_id);
+create index if not exists recruit_posts_created_at_idx
+  on recruit_posts (created_at desc);
+create index if not exists recruit_posts_genres_idx
+  on recruit_posts using gin (genres);
+
+-- ===== プロフィール側の変更 =====
+-- (1) ジャンルを複数選べるようにするため、genre（1つ）を genres（複数）に置き換える
+alter table profiles add column if not exists genres text[] not null default '{}';
+alter table profiles drop column if exists genre;
+
+-- (2) 募集一覧に投稿者の表示名を出すため、閲覧範囲を「本人のみ」から
+--     「ログインしていれば誰でも」に変更する
+drop policy if exists "profiles are viewable by owner" on profiles;
+drop policy if exists "profiles are viewable by authenticated users" on profiles;
+
+create policy "profiles are viewable by authenticated users"
+  on profiles for select
+  to authenticated
+  using (true);
+```
+
+### 7.2 動作確認の手順
+
+1. `/profile` を開き、表示名・パート・ジャンル（複数選択）・活動エリア（都道府県）を保存する。
+   - ジャンルはチェックボックス、エリアは「関東」などの見出し付きプルダウンになっていること。
+2. ナビゲーションの「募集一覧」→「募集を投稿する」から `/posts/new` を開く。
+3. タイトル・ジャンル・エリア・詳細を入力する。
+4. 参考音源のYouTube URL（例: `https://www.youtube.com/watch?v=...`）を入力し、フォーム内にプレビューが表示されることを確認する。
+5. 募集したいパートにチェックを入れ、「募集中」または「決定済み」を選ぶ（最低1つ選ぶ）。
+6. 「投稿する」を押すと `/posts` に移動する。
+7. 一覧に自分の投稿が、投稿者名・ジャンル・「関東 東京都」のようなエリア表示・YouTube埋め込み付きで表示されれば成功。
+8. 自分の投稿ではパートごとにプルダウンが出るので、「募集中」→「決定済み」に変更し、
+   ページを再読み込みしても変更が残っていることを確認する。
+
+---
+
+## 8. 機能②（後半・その1）: 参加希望ボタン
+
+機能①・②（前半）に加えて、以下ができるようになります。
+
+- 他の人の募集投稿に「参加希望」ボタンを表示し、押すと参加希望を送れる
+  （同じ投稿に二重で送ることはできない）
+- 「参加希望」ページ（`/applications`）で、自分が送った参加希望の一覧と、
+  自分の募集に届いた参加希望の一覧を確認できる
+
+ホストと応募者がやり取りできるチャット機能は、次の段階（機能②後半・その2）で追加します。
+
+### 8.1 Supabaseにテーブルを追加する
+
+**Supabaseの SQL Editor** で、以下のSQLを実行してください。
+
+```sql
+-- ===== 機能②後半・その1: 参加希望 =====
+create table applications (
+  id uuid primary key default gen_random_uuid(),
+  post_id uuid not null references recruit_posts (id) on delete cascade,
+  applicant_id uuid not null references auth.users (id) on delete cascade,
+  created_at timestamptz default now(),
+  -- 同じ人が同じ投稿に二重で参加希望を送れないようにする
+  unique (post_id, applicant_id)
+);
+
+alter table applications enable row level security;
+
+-- 参加希望を見られるのは「送った本人」か「募集の投稿者（ホスト）」だけ
+create policy "applications are viewable by applicant or post owner"
+  on applications for select
+  to authenticated
+  using (
+    auth.uid() = applicant_id
+    or exists (
+      select 1 from recruit_posts
+      where recruit_posts.id = applications.post_id
+      and recruit_posts.user_id = auth.uid()
+    )
+  );
+
+-- 参加希望を作れるのは、ログイン中の本人が「自分として」送るときだけ
+create policy "applications are insertable by applicant"
+  on applications for insert
+  to authenticated
+  with check (auth.uid() = applicant_id);
+
+create index if not exists applications_post_id_idx on applications (post_id);
+create index if not exists applications_applicant_id_idx
+  on applications (applicant_id);
+```
+
+### 8.2 動作確認の手順
+
+1. 2つの異なるアカウントでそれぞれ新規登録し、プロフィールを保存しておく（同じブラウザなら、片方はシークレットウィンドウを使うと便利）。
+2. アカウントAで募集を投稿する（`/posts/new`）。
+3. アカウントBで `/posts` を開き、アカウントAの投稿に表示された「参加希望」ボタンを押す。
+   - ボタンが「応募済み」の表示に変わり、もう一度押せないことを確認する。
+4. アカウントBで `/applications` を開き、「自分が送った参加希望」に今の投稿が表示されることを確認する。
+5. アカウントAで `/applications` を開き、「自分の募集に届いた参加希望」にアカウントBの表示名が出ることを確認する。
+
+---
+
+## ファイル構成（役割）
+
+```
+bond-app/
+├── app/
+│   ├── layout.js               # 全ページ共通の土台（ナビバーを表示）
+│   ├── page.js                 # トップページ
+│   ├── globals.css             # アプリ全体の見た目
+│   ├── components/
+│   │   ├── NavBar.js           # ログイン状態に応じて表示が変わるナビゲーションバー
+│   │   ├── AreaSelect.js       # 地方ブロック見出し付きの都道府県プルダウン
+│   │   └── GenreCheckboxes.js  # ジャンルを複数選ぶチェックボックス
+│   ├── signup/page.js          # 新規登録ページ
+│   ├── login/page.js           # ログインページ
+│   ├── profile/page.js         # プロフィール登録・編集ページ
+│   ├── posts/
+│   │   ├── page.js             # 募集一覧（自分の投稿はパート状態を変更、他人の投稿には参加希望ボタン）
+│   │   └── new/page.js         # 募集投稿フォーム
+│   └── applications/page.js    # 参加希望の一覧（送った分・届いた分）
+├── lib/
+│   ├── supabaseClient.js       # Supabaseへの接続設定（1箇所にまとめている）
+│   ├── constants.js            # パート・ジャンル・エリアの選択肢
+│   └── youtube.js              # YouTube URL → 埋め込み用URLへの変換
+├── .env.local.example          # 環境変数の見本（実際の値は .env.local に書く）
+└── README.md                   # このファイル
+```
+
+各ファイルの先頭には、そのファイルが何をするものかをコメントで書いています。
+
+## 次のステップ
+
+機能②（後半・その1）の動作確認ができたら、次は機能②（後半・その2）として
+「参加希望した相手との1対1チャット」を追加します。

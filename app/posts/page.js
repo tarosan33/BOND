@@ -1,0 +1,261 @@
+"use client";
+
+// このファイルの役割:
+// メンバー募集の一覧ページ（"/posts"）。
+// 全員の募集投稿を新しい順に表示する。各投稿には投稿者の表示名、
+// 参考音源（YouTube URLがあれば埋め込み表示）、パートごとの募集状況を出す。
+//
+// 自分が投稿したものだけは、パートごとの状態（募集中／決定済み）を
+// その場のプルダウンで変更できる。メンバーが決まっていく様子を
+// 投稿後も更新していけるようにするため。
+//
+// 他の人の投稿には「参加希望」ボタンを表示し、押すと applications
+// テーブルに応募の記録を1件作る。すでに応募済みの投稿には
+// ボタンの代わりに「応募済み」と表示する。
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { supabase } from "@/lib/supabaseClient";
+import { getYoutubeEmbedUrl } from "@/lib/youtube";
+import { getRegionByPrefecture } from "@/lib/constants";
+
+export default function PostsPage() {
+  const router = useRouter();
+  const [isLoading, setIsLoading] = useState(true);
+  const [posts, setPosts] = useState([]);
+  // 「自分の投稿かどうか」を判定するために、ログイン中のユーザーIDを覚えておく
+  const [currentUserId, setCurrentUserId] = useState(null);
+  // すでに参加希望を送った投稿のIDの集合（ボタンの出し分けに使う）
+  const [appliedPostIds, setAppliedPostIds] = useState(new Set());
+  // 参加希望ボタンを押してから応答が返るまでのあいだ、二重送信を防ぐ
+  const [applyingPostId, setApplyingPostId] = useState(null);
+  const [errorMessage, setErrorMessage] = useState("");
+
+  useEffect(() => {
+    async function loadPosts() {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const user = sessionData.session?.user;
+      if (!user) {
+        router.push("/login");
+        return;
+      }
+      setCurrentUserId(user.id);
+
+      // 投稿本体と、それに紐づくパートの募集状況を一緒に取得する
+      const { data: postRows, error: postsError } = await supabase
+        .from("recruit_posts")
+        .select(
+          "id, title, genres, area, youtube_url, description, user_id, created_at, recruit_post_parts(id, part, status)"
+        )
+        .order("created_at", { ascending: false });
+
+      if (postsError) {
+        setErrorMessage(`投稿の取得に失敗しました: ${postsError.message}`);
+        setIsLoading(false);
+        return;
+      }
+
+      // 投稿が1件もないときは、投稿者名を引く必要がないのでここで終わる
+      if (postRows.length === 0) {
+        setPosts([]);
+        setIsLoading(false);
+        return;
+      }
+
+      // 投稿者の表示名を出すため、投稿者のIDをまとめて profiles から引く
+      const userIds = [...new Set(postRows.map((post) => post.user_id))];
+      const { data: profileRows } = await supabase
+        .from("profiles")
+        .select("id, display_name")
+        .in("id", userIds);
+
+      const displayNameById = new Map(
+        (profileRows ?? []).map((profile) => [profile.id, profile.display_name])
+      );
+
+      const merged = postRows.map((post) => ({
+        ...post,
+        hostName: displayNameById.get(post.user_id) || "名前未設定のユーザー",
+      }));
+
+      setPosts(merged);
+
+      // 自分がすでに参加希望を送った投稿のIDを取得しておく
+      const { data: applicationRows } = await supabase
+        .from("applications")
+        .select("post_id")
+        .eq("applicant_id", user.id);
+
+      setAppliedPostIds(
+        new Set((applicationRows ?? []).map((row) => row.post_id))
+      );
+
+      setIsLoading(false);
+    }
+
+    loadPosts();
+  }, [router]);
+
+  // 「参加希望」ボタンを押したときの処理。applications テーブルに1行作る。
+  async function handleApply(postId) {
+    setErrorMessage("");
+    setApplyingPostId(postId);
+
+    const { error } = await supabase
+      .from("applications")
+      .insert({ post_id: postId, applicant_id: currentUserId });
+
+    setApplyingPostId(null);
+
+    if (error) {
+      setErrorMessage(`参加希望の送信に失敗しました: ${error.message}`);
+      return;
+    }
+
+    setAppliedPostIds((prev) => new Set(prev).add(postId));
+  }
+
+  // 自分の投稿のパート状態を変更したときの処理。
+  // データベースを更新し、成功したら画面の表示も書き換える。
+  async function handleStatusChange(postId, partRowId, newStatus) {
+    setErrorMessage("");
+
+    const { error } = await supabase
+      .from("recruit_post_parts")
+      .update({ status: newStatus })
+      .eq("id", partRowId);
+
+    if (error) {
+      setErrorMessage(`状態の変更に失敗しました: ${error.message}`);
+      return;
+    }
+
+    setPosts((prevPosts) =>
+      prevPosts.map((post) =>
+        post.id !== postId
+          ? post
+          : {
+              ...post,
+              recruit_post_parts: post.recruit_post_parts.map((partRow) =>
+                partRow.id === partRowId
+                  ? { ...partRow, status: newStatus }
+                  : partRow
+              ),
+            }
+      )
+    );
+  }
+
+  if (isLoading) {
+    return (
+      <div className="card">
+        <p>読み込み中...</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="card">
+      <h1>メンバー募集一覧</h1>
+      <div className="button-row">
+        <Link href="/posts/new" className="button">
+          募集を投稿する
+        </Link>
+      </div>
+
+      {errorMessage && <p className="error-text">{errorMessage}</p>}
+
+      {posts.length === 0 && !errorMessage && <p>まだ募集投稿がありません。</p>}
+
+      <div className="post-list">
+        {posts.map((post) => {
+          const embedUrl = getYoutubeEmbedUrl(post.youtube_url);
+          const region = getRegionByPrefecture(post.area);
+          const isMyPost = post.user_id === currentUserId;
+
+          return (
+            <article key={post.id} className="post-card">
+              <h2>{post.title}</h2>
+              <p className="post-meta">
+                投稿者: {post.hostName}
+                {post.genres?.length > 0 &&
+                  ` ／ ジャンル: ${post.genres.join("・")}`}
+                {post.area && ` ／ エリア: ${region ? `${region} ` : ""}${post.area}`}
+              </p>
+              {post.description && <p>{post.description}</p>}
+
+              {embedUrl && (
+                <div className="youtube-embed">
+                  <iframe
+                    src={embedUrl}
+                    title={`${post.title} の参考音源`}
+                    allowFullScreen
+                  />
+                </div>
+              )}
+
+              {isMyPost ? (
+                // 自分の投稿: パートごとに状態を変更できる
+                <div className="part-status-editor">
+                  <p className="post-meta">
+                    自分の投稿です。メンバーが決まったら状態を変更できます。
+                  </p>
+                  {post.recruit_post_parts.map((partRow) => (
+                    <div key={partRow.id} className="part-row">
+                      <span>{partRow.part}</span>
+                      <select
+                        value={partRow.status}
+                        onChange={(e) =>
+                          handleStatusChange(post.id, partRow.id, e.target.value)
+                        }
+                      >
+                        <option value="open">募集中</option>
+                        <option value="filled">決定済み</option>
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <>
+                  {/* 他の人の投稿: 状態を見るだけ */}
+                  <div className="part-badges">
+                    {post.recruit_post_parts.map((partRow) => (
+                      <span
+                        key={partRow.id}
+                        className={`badge ${
+                          partRow.status === "filled"
+                            ? "badge-filled"
+                            : "badge-open"
+                        }`}
+                      >
+                        {partRow.part}:{" "}
+                        {partRow.status === "filled" ? "決定済み" : "募集中"}
+                      </span>
+                    ))}
+                  </div>
+
+                  <div className="button-row">
+                    {appliedPostIds.has(post.id) ? (
+                      <span className="badge badge-filled">応募済み</span>
+                    ) : (
+                      <button
+                        className="button"
+                        disabled={applyingPostId === post.id}
+                        onClick={() => handleApply(post.id)}
+                      >
+                        {applyingPostId === post.id
+                          ? "送信中..."
+                          : "参加希望"}
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </article>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
