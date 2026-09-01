@@ -12,13 +12,19 @@
 // 他の人の投稿には「参加希望」ボタンを表示し、押すと applications
 // テーブルに応募の記録を1件作る。すでに応募済みの投稿には
 // ボタンの代わりに「応募済み」と表示する。
+//
+// パート・ジャンル・エリアで一覧を絞り込む機能もここにある。
+// 投稿はいったん全件取得しておき、絞り込みはブラウザ側（この画面のJavaScript）
+// で行う。件数が少ないうちはこの方が仕組みがシンプルなため。
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/lib/supabaseClient";
 import { getYoutubeEmbedUrl } from "@/lib/youtube";
-import { getRegionByPrefecture } from "@/lib/constants";
+import { PART_OPTIONS, getRegionByPrefecture } from "@/lib/constants";
+import AreaSelect from "@/app/components/AreaSelect";
+import GenreCheckboxes from "@/app/components/GenreCheckboxes";
 
 export default function PostsPage() {
   const router = useRouter();
@@ -31,6 +37,11 @@ export default function PostsPage() {
   // 参加希望ボタンを押してから応答が返るまでのあいだ、二重送信を防ぐ
   const [applyingPostId, setApplyingPostId] = useState(null);
   const [errorMessage, setErrorMessage] = useState("");
+
+  // 絞り込み条件。パート・エリアは「未選択=すべて」、ジャンルは複数選択可。
+  const [filterPart, setFilterPart] = useState("");
+  const [filterGenres, setFilterGenres] = useState([]);
+  const [filterArea, setFilterArea] = useState("");
 
   useEffect(() => {
     async function loadPosts() {
@@ -147,6 +158,32 @@ export default function PostsPage() {
     );
   }
 
+  // 絞り込み条件に合う投稿だけを残す。
+  // パート: 選んだパートを募集している投稿だけ
+  // ジャンル: 選んだジャンルのうち、どれか1つでも含む投稿（複数選んだ場合はOR条件）
+  // エリア: 選んだ都道府県と一致する投稿だけ
+  const filteredPosts = useMemo(() => {
+    return posts.filter((post) => {
+      const matchesPart =
+        !filterPart ||
+        post.recruit_post_parts.some((partRow) => partRow.part === filterPart);
+
+      const matchesGenres =
+        filterGenres.length === 0 ||
+        filterGenres.some((genre) => post.genres?.includes(genre));
+
+      const matchesArea = !filterArea || post.area === filterArea;
+
+      return matchesPart && matchesGenres && matchesArea;
+    });
+  }, [posts, filterPart, filterGenres, filterArea]);
+
+  function handleResetFilters() {
+    setFilterPart("");
+    setFilterGenres([]);
+    setFilterArea("");
+  }
+
   if (isLoading) {
     return (
       <div className="card">
@@ -166,10 +203,52 @@ export default function PostsPage() {
 
       {errorMessage && <p className="error-text">{errorMessage}</p>}
 
+      <div className="form filter-form">
+        <label>
+          パート
+          <select
+            value={filterPart}
+            onChange={(e) => setFilterPart(e.target.value)}
+          >
+            <option value="">すべて</option>
+            {PART_OPTIONS.map((part) => (
+              <option key={part} value={part}>
+                {part}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <GenreCheckboxes
+          value={filterGenres}
+          onChange={setFilterGenres}
+          legend="ジャンルで絞り込み（複数選択可）"
+        />
+
+        <label>
+          エリア
+          <AreaSelect value={filterArea} onChange={setFilterArea} />
+        </label>
+
+        <div className="button-row">
+          <button
+            type="button"
+            className="button button-secondary"
+            onClick={handleResetFilters}
+          >
+            絞り込みをリセット
+          </button>
+        </div>
+      </div>
+
       {posts.length === 0 && !errorMessage && <p>まだ募集投稿がありません。</p>}
 
+      {posts.length > 0 && filteredPosts.length === 0 && !errorMessage && (
+        <p>条件に合う募集投稿がありません。</p>
+      )}
+
       <div className="post-list">
-        {posts.map((post) => {
+        {filteredPosts.map((post) => {
           const embedUrl = getYoutubeEmbedUrl(post.youtube_url);
           const region = getRegionByPrefecture(post.area);
           const isMyPost = post.user_id === currentUserId;

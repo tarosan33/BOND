@@ -199,6 +199,14 @@ body {
   font-size: 0.95rem;
 }
 
+/* 募集一覧の絞り込みフォーム。他の項目と区別しやすいよう枠で囲む */
+.filter-form {
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 1rem;
+  background: var(--color-bg);
+}
+
 .post-list {
   display: flex;
   flex-direction: column;
