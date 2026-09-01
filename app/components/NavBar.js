@@ -4,14 +4,27 @@
 // 画面上部に常に表示されるナビゲーションバー。
 // ログイン状態を監視して、「未ログイン用のリンク」と
 // 「ログイン中用のリンク（プロフィール・ログアウト）」を出し分ける。
+//
+// ログイン中は、未読のチャットがある件数と、自分の募集に届いた新着の
+// 参加希望件数を数秒おきに取得し、「参加希望」リンクの横に
+// （合計の）件数バッジとして表示する。
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
+import { getMyApplicationIds, getUnreadApplicationIds } from "@/lib/chat";
+import {
+  getApplicationsLastReadAt,
+  getNewApplicationCount,
+} from "@/lib/applications";
 
 export default function NavBar() {
   // 現在ログイン中のユーザー情報（未ログインなら null）
   const [user, setUser] = useState(null);
+  // 未読のチャットがある参加希望の件数
+  const [unreadCount, setUnreadCount] = useState(0);
+  // 自分の募集に届いた、まだ確認していない参加希望の件数
+  const [newApplicationCount, setNewApplicationCount] = useState(0);
 
   useEffect(() => {
     // ページを開いたときに、今のログイン状態を取得する
@@ -30,6 +43,41 @@ export default function NavBar() {
     return () => listener.subscription.unsubscribe();
   }, []);
 
+  useEffect(() => {
+    if (!user) {
+      setUnreadCount(0);
+      setNewApplicationCount(0);
+      return;
+    }
+
+    let isCancelled = false;
+
+    async function checkUnread() {
+      const applicationIds = await getMyApplicationIds(user.id);
+      const unreadIds = await getUnreadApplicationIds(user.id, applicationIds);
+
+      const lastReadAt = await getApplicationsLastReadAt(user.id);
+      const newCount = await getNewApplicationCount(user.id, lastReadAt);
+
+      if (!isCancelled) {
+        setUnreadCount(unreadIds.size);
+        setNewApplicationCount(newCount);
+      }
+    }
+
+    checkUnread();
+    const intervalId = setInterval(checkUnread, 5000);
+
+    return () => {
+      isCancelled = true;
+      clearInterval(intervalId);
+    };
+  }, [user]);
+
+  // ナビバーのバッジに出す合計件数
+  // （未読チャットがある参加希望の件数 + まだ確認していない新着の参加希望の件数）
+  const totalCount = unreadCount + newApplicationCount;
+
   async function handleLogout() {
     await supabase.auth.signOut();
   }
@@ -45,7 +93,9 @@ export default function NavBar() {
             <span className="navbar-email">{user.email}</span>
             <Link href="/profile">プロフィール</Link>
             <Link href="/posts">募集一覧</Link>
-            <Link href="/applications">参加希望</Link>
+            <Link href="/applications">
+              参加希望{totalCount > 0 && ` (${totalCount})`}
+            </Link>
             <button onClick={handleLogout}>ログアウト</button>
           </>
         ) : (

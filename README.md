@@ -279,7 +279,7 @@ Supabaseのテーブル構成は変更していないため、追加のSQLは不
 - 「参加希望」ページ（`/applications`）で、自分が送った参加希望の一覧と、
   自分の募集に届いた参加希望の一覧を確認できる
 
-ホストと応募者がやり取りできるチャット機能は、次の段階（機能②後半・その2）で追加します。
+ホストと応募者がやり取りできるチャット機能は、次の「9. 1対1チャット」で追加します。
 
 ### 8.1 Supabaseにテーブルを追加する
 
@@ -333,6 +333,240 @@ create index if not exists applications_applicant_id_idx
 
 ---
 
+## 9. 機能②（後半・その2）: 1対1チャット
+
+参加希望を送った人（応募者）と、募集を出した人（ホスト）が、
+**参加希望1件につき1つのチャットルーム**でやり取りできるようになります。
+
+- `/applications` の各行に「チャット」ボタンが出る
+- 押すと `/chat/[参加希望のID]` が開き、2人だけのチャットになる
+- 相手の新着メッセージがあると、行に「未読」バッジが出る。
+  ナビゲーションバーの「参加希望」にも件数が出る（例: `参加希望 (2)`）
+- チャットを開くと「今読んだ」時刻が記録され、未読バッジが消える
+
+> **補足: なぜテーブルが2つ必要なのか**
+> `messages` はメッセージそのものを保存します。ただしそれだけでは
+> 「どこまで読んだか」が分からず、未読バッジが作れません。
+> そこで `chat_reads` に「自分が最後にこのチャットを読んだ時刻」を持たせ、
+> それより後に届いた相手のメッセージを「未読」と判定しています。
+
+### 9.1 Supabaseにテーブルを追加する
+
+**Supabaseの SQL Editor** で、以下のSQLを実行してください。
+（`applications` テーブルを先に作っておく必要があるので、まだの場合は 8.1 を先に実行してください）
+
+```sql
+-- ===== 機能②後半・その2: 1対1チャット =====
+
+-- メッセージ本体
+create table messages (
+  id uuid primary key default gen_random_uuid(),
+  application_id uuid not null references applications (id) on delete cascade,
+  sender_id uuid not null references auth.users (id) on delete cascade,
+  body text not null,
+  created_at timestamptz default now()
+);
+
+alter table messages enable row level security;
+
+-- 読めるのは、そのチャットの当事者2人（応募者本人 と 募集の投稿者）だけ
+create policy "messages are viewable by chat participants"
+  on messages for select
+  to authenticated
+  using (
+    exists (
+      select 1
+      from applications
+      join recruit_posts on recruit_posts.id = applications.post_id
+      where applications.id = messages.application_id
+        and (
+          applications.applicant_id = auth.uid()
+          or recruit_posts.user_id = auth.uid()
+        )
+    )
+  );
+
+-- 送れるのも当事者2人だけ。さらに sender_id は必ず自分自身であること
+create policy "messages are insertable by chat participants"
+  on messages for insert
+  to authenticated
+  with check (
+    auth.uid() = sender_id
+    and exists (
+      select 1
+      from applications
+      join recruit_posts on recruit_posts.id = applications.post_id
+      where applications.id = messages.application_id
+        and (
+          applications.applicant_id = auth.uid()
+          or recruit_posts.user_id = auth.uid()
+        )
+    )
+  );
+
+create index if not exists messages_application_id_created_at_idx
+  on messages (application_id, created_at);
+
+
+-- 「どのチャットを、いつまで読んだか」の記録（未読バッジのために使う）
+create table chat_reads (
+  application_id uuid not null references applications (id) on delete cascade,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  last_read_at timestamptz not null default now(),
+  -- この2列の組み合わせを主キーにしておくことで、アプリ側の upsert
+  -- （記録が無ければ作る・あれば上書きする）が動くようになる
+  primary key (application_id, user_id)
+);
+
+alter table chat_reads enable row level security;
+
+-- 既読の記録は、自分の分だけ読み書きできる
+create policy "chat_reads are viewable by owner"
+  on chat_reads for select
+  to authenticated
+  using (auth.uid() = user_id);
+
+create policy "chat_reads are insertable by owner"
+  on chat_reads for insert
+  to authenticated
+  with check (auth.uid() = user_id);
+
+create policy "chat_reads are updatable by owner"
+  on chat_reads for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+```
+
+### 9.2 動作確認の手順
+
+8.2 の手順で、アカウントBからアカウントAの募集に参加希望を送った状態から始めます。
+
+1. アカウントBで `/applications` を開き、「自分が送った参加希望」の行にある
+   **「チャット」ボタン**を押す。
+2. チャット画面が開き、上部に「〜のチャット」と相手の名前が出ることを確認する。
+3. メッセージを入力して「送信」を押す。**右側の吹き出し**として表示されることを確認する。
+4. アカウントA（シークレットウィンドウ側）に切り替える。
+   - ナビゲーションバーの「参加希望」が **`参加希望 (1)`** になることを確認する
+     （5秒おきに確認しているので、少し待つ）。
+   - `/applications` を開くと、その行に **「未読」バッジ**が出ていることを確認する。
+5. アカウントAで「チャット」ボタンを押してチャットを開く。
+   - アカウントBのメッセージが**左側の吹き出し**で表示されることを確認する。
+   - 返信を送る。
+6. アカウントAで `/applications` に戻り、「未読」バッジとナビの件数が
+   **消えている**ことを確認する（開いた時点で既読になるため）。
+7. アカウントB側の画面を開いたままにしておくと、**3秒以内**にアカウントAの返信が
+   自動で表示されることを確認する（画面を再読み込みしなくてよい）。
+
+> **うまくいかないときは**
+> - 「メッセージの取得に失敗しました」と出る → SQL（9.1）がまだ実行されていない可能性があります。
+> - メッセージが送れない → RLSポリシーが作られているか、Supabaseの
+>   Table Editor で `messages` テーブルを確認してください。
+
+---
+
+## 9.3 自分の募集に新しい参加希望が届いたときの通知
+
+自分の募集に新しい参加希望が届くと、（チャットの未読とあわせて）
+ナビゲーションバーの「参加希望」に件数バッジが出るようになります。
+
+- ナビゲーションバーの「参加希望」の件数は、
+  「未読チャットがある参加希望の件数」＋「まだ確認していない新着の参加希望の件数」の合計
+- `/applications` を開くと、届いたばかりの参加希望の行に **「新着」バッジ**が出る
+  （このページを開いた時点で確認済みになり、次に開いたときはバッジが消える）
+
+> **補足**: 「前回 `/applications` を開いた時刻」を `application_reads` に記録しておき、
+> それより後に届いた参加希望を「新着」と判定しています。チャットの未読判定
+> （`chat_reads`、9章参照）と同じ考え方です。
+
+### 9.3.1 Supabaseにテーブルを追加する
+
+**Supabaseの SQL Editor** で、以下のSQLを実行してください。
+
+```sql
+-- ===== 9.3: 新しい参加希望の通知 =====
+create table application_reads (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  last_read_at timestamptz not null default now()
+);
+
+alter table application_reads enable row level security;
+
+-- 自分がいつ /applications を確認したかの記録は、自分の分だけ読み書きできる
+create policy "application_reads are viewable by owner"
+  on application_reads for select
+  to authenticated
+  using (auth.uid() = user_id);
+
+create policy "application_reads are insertable by owner"
+  on application_reads for insert
+  to authenticated
+  with check (auth.uid() = user_id);
+
+create policy "application_reads are updatable by owner"
+  on application_reads for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+```
+
+### 9.3.2 動作確認の手順
+
+1. アカウントAで一度 `/applications` を開いておく（初回確認済みの状態にする）。
+2. アカウントBで、アカウントAの募集に新しく参加希望を送る。
+3. アカウントAのナビゲーションバーの「参加希望」に件数が付くことを確認する
+   （5秒おきに確認しているので、少し待つ）。
+4. アカウントAで `/applications` を開き、届いた参加希望の行に
+   **「新着」バッジ**が出ていることを確認する。
+5. そのままページを再読み込みする。件数バッジと「新着」バッジが
+   **消えている**ことを確認する（開いた時点で確認済みになったため）。
+
+---
+
+## 10. 開発中だけの設定（本番公開前に必ず戻すこと）
+
+動作確認をやりやすくするために、本来の設定から変えている箇所があります。
+**アプリを実際に公開するときは、必ず元に戻してください。**
+
+### 10.1 メール確認をオフにしている
+
+Supabaseは初期状態だと、新規登録のあとメールのリンクを押すまでログインできません
+（押さずにログインすると `Email not confirmed` というエラーになります）。
+ただしSupabaseの標準メール送信は1時間に数通までという制限があり、
+迷惑メールにも入りやすいため、テスト用に2アカウント作るだけでも詰まります。
+
+そのため開発中は、次の場所でオフにしています。
+
+```
+Authentication → Sign In / Providers → Email → 「Confirm email」をオフ
+```
+
+すでに登録済みのアカウントは未確認のままなので、以下のSQLで確認済みにしました。
+（アカウントを削除して作り直すと、そのアカウントの募集投稿や参加希望も
+一緒に消えてしまうため、この方法をとっています）
+
+```sql
+update auth.users
+set email_confirmed_at = now()
+where email_confirmed_at is null;
+```
+
+> ⚠️ **公開前にやること**: 「Confirm email」を**オンに戻す**。
+> オフのままだと、実在しないメールアドレスでも登録できてしまいます。
+
+### 10.2 アプリをEC2のIPアドレスで直接開いている
+
+開発サーバーを `http://35.77.35.244:3000` のように、EC2のパブリックIPで
+直接開いています。これはAWSのセキュリティグループ（ファイアウォール）で
+3000番ポートを「マイIP」限定で開けているためです。
+
+> ⚠️ **開発が終わったらやること**: セキュリティグループの3000番のルールを削除する。
+> Next.jsの開発サーバーは公開向けに作られておらず、
+> エラー画面にソースコードが表示されることがあります。
+> 本番公開はVercelへのデプロイで行います。
+
+---
+
 ## ファイル構成（役割）
 
 ```
@@ -351,10 +585,14 @@ bond-app/
 │   ├── posts/
 │   │   ├── page.js             # 募集一覧（パート/ジャンル/エリアで絞り込み、自分の投稿はパート状態を変更、他人の投稿には参加希望ボタン）
 │   │   └── new/page.js         # 募集投稿フォーム
-│   └── applications/page.js    # 参加希望の一覧（送った分・届いた分）
+│   ├── applications/page.js    # 参加希望の一覧（送った分・届いた分、チャットへの入口・未読/新着バッジ）
+│   └── chat/
+│       └── [applicationId]/page.js  # 参加希望1件ごとの1対1チャット画面
 ├── lib/
 │   ├── supabaseClient.js       # Supabaseへの接続設定（1箇所にまとめている）
 │   ├── constants.js            # パート・ジャンル・エリアの選択肢
+│   ├── chat.js                 # チャットの未読判定・既読記録の共通処理
+│   ├── applications.js         # 新着の参加希望の判定・既読記録の共通処理
 │   └── youtube.js              # YouTube URL → 埋め込み用URLへの変換
 ├── .env.local.example          # 環境変数の見本（実際の値は .env.local に書く）
 └── README.md                   # このファイル
@@ -364,5 +602,8 @@ bond-app/
 
 ## 次のステップ
 
-募集一覧の検索・絞り込み（requirements.mdの機能③）の動作確認ができたら、
-次は機能②（後半・その2）として「参加希望した相手との1対1チャット」を追加します。
+1対1チャット（9章）の動作確認ができたら、次は `requirements.md` のMVPリストに沿って
+次の機能に進みます。
+
+なお、現在のチャットは3秒おきに新着を取りにいく簡単な仕組みです。
+利用者が増えてきたら、Supabaseのリアルタイム機能に置き換えることを検討します。
