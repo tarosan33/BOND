@@ -258,6 +258,22 @@ body {
   color: #666;
 }
 
+/* 参加希望の状態バッジ（返事待ち／承諾済み／お断り） */
+.badge-pending {
+  background: #fff4d6;
+  color: #8a6100;
+}
+
+.badge-accepted {
+  background: #e0f2e9;
+  color: #1a7d4c;
+}
+
+.badge-rejected {
+  background: #fbe3e3;
+  color: #a33;
+}
+
 /* チャット画面: メッセージを縦に並べ、多くなったらこの箱の中だけスクロールする */
 .chat-messages {
   display: flex;

@@ -8,6 +8,27 @@
 
 import { supabase } from "@/lib/supabaseClient";
 
+// 参加希望の状態。データベースの status 列にこの値が入る。
+// pending  = まだホストが返事をしていない
+// accepted = ホストが承諾した
+// rejected = ホストがお断りした
+export const APPLICATION_STATUS_LABELS = {
+  pending: "返事待ち",
+  accepted: "承諾済み",
+  rejected: "お断り",
+};
+
+// ホスト（募集の投稿者）が参加希望に返事をする。
+// status には "accepted"（承諾）か "rejected"（お断り）を渡す。
+export async function respondToApplication(applicationId, status) {
+  const { error } = await supabase
+    .from("applications")
+    .update({ status })
+    .eq("id", applicationId);
+
+  return error;
+}
+
 // ログイン中のユーザーが最後に "/applications" を開いて確認した時刻を返す。
 // 一度も開いたことがなければ null を返す。
 export async function getApplicationsLastReadAt(userId) {

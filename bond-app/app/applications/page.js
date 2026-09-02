@@ -7,6 +7,9 @@
 // 相手からの新着メッセージを自分がまだ読んでいない場合は「未読」バッジを出す。
 // 自分の募集に届いた参加希望のうち、前回このページを開いた後に届いたものには
 // 「新着」バッジを出す（このページを開くと、その時点で確認済みになる）。
+//
+// 届いた参加希望には「承諾する」「お断りする」ボタンを出し、ホストが返事を
+// できるようにする。送った側には、その結果を状態バッジとして表示する。
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -16,7 +19,10 @@ import { getUnreadApplicationIds } from "@/lib/chat";
 import {
   getApplicationsLastReadAt,
   markApplicationsPageAsRead,
+  respondToApplication,
+  APPLICATION_STATUS_LABELS,
 } from "@/lib/applications";
+import Toast from "@/app/components/Toast";
 
 export default function ApplicationsPage() {
   const router = useRouter();
@@ -26,6 +32,9 @@ export default function ApplicationsPage() {
   const [sentApplications, setSentApplications] = useState([]);
   // 自分の募集に届いた参加希望（応募者の表示名つき）
   const [receivedApplications, setReceivedApplications] = useState([]);
+  const [toastMessage, setToastMessage] = useState("");
+  // 返事のボタンを押してから応答が返るまでのあいだ、二重で押せないようにする
+  const [respondingId, setRespondingId] = useState(null);
 
   useEffect(() => {
     async function loadApplications() {
@@ -39,7 +48,7 @@ export default function ApplicationsPage() {
       // ----- 自分が送った参加希望 -----
       const { data: sentRows, error: sentError } = await supabase
         .from("applications")
-        .select("id, created_at, post_id")
+        .select("id, created_at, post_id, status")
         .eq("applicant_id", user.id)
         .order("created_at", { ascending: false });
 
@@ -83,7 +92,7 @@ export default function ApplicationsPage() {
       const { data: receivedRows } = myPostIds.length
         ? await supabase
             .from("applications")
-            .select("id, created_at, post_id, applicant_id")
+            .select("id, created_at, post_id, applicant_id, status")
             .in("post_id", myPostIds)
             .order("created_at", { ascending: false })
         : { data: [] };
@@ -133,6 +142,7 @@ export default function ApplicationsPage() {
               ? hostNameById.get(post.user_id) || "名前未設定のユーザー"
               : "-",
             unread: unreadIds.has(row.id),
+            status: row.status ?? "pending",
           };
         })
       );
@@ -146,6 +156,7 @@ export default function ApplicationsPage() {
             applicantNameById.get(row.applicant_id) || "名前未設定のユーザー",
           unread: unreadIds.has(row.id),
           isNew: !lastReadAt || row.created_at > lastReadAt,
+          status: row.status ?? "pending",
         }))
       );
 
@@ -154,6 +165,47 @@ export default function ApplicationsPage() {
 
     loadApplications();
   }, [router]);
+
+  // 「承諾する」「お断りする」を押したときの処理。
+  // データベースの状態を更新し、成功したら画面の表示も書き換える。
+  //
+  // お断りすると、そのチャットは「読むだけ」の状態になる
+  // （これまでの会話履歴は残るが、新しいメッセージは送れなくなる）。
+  // 取り消せない操作なので、実行前に必ず確認ダイアログを出す。
+  async function handleRespond(applicationId, status, applicantName) {
+    if (status === "rejected") {
+      const isConfirmed = window.confirm(
+        `${applicantName} さんの参加希望をお断りします。\n\n` +
+          "お断りすると、お互いに新しいメッセージを送れなくなります。\n" +
+          "（これまでの会話履歴は残り、読み返すことはできます）\n" +
+          "元に戻すことはできません。よろしいですか？"
+      );
+      if (!isConfirmed) return;
+    }
+
+    setErrorMessage("");
+    setRespondingId(applicationId);
+
+    const error = await respondToApplication(applicationId, status);
+
+    setRespondingId(null);
+
+    if (error) {
+      setErrorMessage(`返事の保存に失敗しました: ${error.message}`);
+      return;
+    }
+
+    setReceivedApplications((prev) =>
+      prev.map((application) =>
+        application.id === applicationId
+          ? { ...application, status }
+          : application
+      )
+    );
+    setToastMessage(
+      status === "accepted" ? "参加希望を承諾しました" : "参加希望をお断りしました"
+    );
+  }
 
   if (isLoading) {
     return (
@@ -165,6 +217,7 @@ export default function ApplicationsPage() {
 
   return (
     <div className="card">
+      <Toast message={toastMessage} onDone={() => setToastMessage("")} />
       <h1>参加希望</h1>
       {errorMessage && <p className="error-text">{errorMessage}</p>}
 
@@ -178,10 +231,16 @@ export default function ApplicationsPage() {
               <p>{application.postTitle}</p>
               <p className="post-meta">投稿者: {application.hostName}</p>
               <div className="button-row">
+                {/* お断り後も、これまでの会話は読み返せる（送信だけできない） */}
                 <Link href={`/chat/${application.id}`} className="button">
-                  チャット
+                  {application.status === "rejected"
+                    ? "チャット履歴"
+                    : "チャット"}
                 </Link>
-                {application.unread && (
+                <span className={`badge badge-${application.status}`}>
+                  {APPLICATION_STATUS_LABELS[application.status]}
+                </span>
+                {application.unread && application.status !== "rejected" && (
                   <span className="badge badge-open">未読</span>
                 )}
               </div>
@@ -200,16 +259,53 @@ export default function ApplicationsPage() {
               <p>{application.postTitle}</p>
               <p className="post-meta">応募者: {application.applicantName}</p>
               <div className="button-row">
+                {/* お断り後も、これまでの会話は読み返せる（送信だけできない） */}
                 <Link href={`/chat/${application.id}`} className="button">
-                  チャット
+                  {application.status === "rejected"
+                    ? "チャット履歴"
+                    : "チャット"}
                 </Link>
                 {application.isNew && (
                   <span className="badge badge-open">新着</span>
                 )}
-                {application.unread && (
+                {application.unread && application.status !== "rejected" && (
                   <span className="badge badge-open">未読</span>
                 )}
               </div>
+
+              {/* まだ返事をしていない場合だけボタンを出し、返事後は結果を表示する */}
+              {application.status === "pending" ? (
+                <div className="button-row">
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={respondingId === application.id}
+                    onClick={() => handleRespond(application.id, "accepted")}
+                  >
+                    承諾する
+                  </button>
+                  <button
+                    type="button"
+                    className="button button-danger"
+                    disabled={respondingId === application.id}
+                    onClick={() =>
+                      handleRespond(
+                        application.id,
+                        "rejected",
+                        application.applicantName
+                      )
+                    }
+                  >
+                    お断りする
+                  </button>
+                </div>
+              ) : (
+                <div className="button-row">
+                  <span className={`badge badge-${application.status}`}>
+                    {APPLICATION_STATUS_LABELS[application.status]}
+                  </span>
+                </div>
+              )}
             </article>
           ))}
         </div>

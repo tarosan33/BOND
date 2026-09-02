@@ -646,6 +646,126 @@ create policy "recruit_post_parts are deletable by post owner"
 
 ---
 
+## 9.7 参加希望の「承諾／お断り」
+
+これまで参加希望は「送るだけ」で、ホスト（募集の投稿者）が返事をする手段が
+ありませんでした。`/applications` で返事ができるようになります。
+
+- **届いた参加希望**（ホスト側）: 「承諾する」「お断りする」ボタンが出る。
+  返事をすると、ボタンが結果のバッジ（承諾済み／お断り）に変わる
+- **送った参加希望**（応募者側）: 結果が状態バッジで表示される
+  （返事待ち／承諾済み／お断り）
+
+### お断りしたときの動き
+
+お断りすると、そのチャットは**「読むだけ」の状態**になります。
+**これまでの会話履歴はそのまま残り**、あとから読み返せます。
+
+- 「お断りする」を押すと、その旨を書いた確認ダイアログが出る
+- OKすると、状態が「お断り」になる
+- 双方の `/applications` では、ボタンの表示が「チャット」から
+  **「チャット履歴」**に変わる（押せば会話は読める）
+- チャット画面を開くと、送信欄の代わりに
+  「新しいメッセージは送れません。これまでの会話は、そのまま残っています。」と表示される
+- 画面側だけでなくデータベース側でも、お断り後の送信を拒否する設定にしている
+
+> 参加希望の記録そのもの（`applications`）も「お断り」の状態で残ります。
+> そうしないと、応募者側に結果が伝わらず、また同じ募集に応募できてしまうためです。
+
+### 9.7.1 Supabaseにテーブルの変更を加える
+
+**SupabaseのSQL Editor** で以下を実行してください。
+
+```sql
+-- ===== 9.7: 参加希望の承諾／お断り =====
+-- 参加希望に「状態」を持たせる。
+-- pending  = まだ返事をしていない（初期値）
+-- accepted = 承諾した
+-- rejected = お断りした
+alter table applications
+  add column if not exists status text not null default 'pending'
+  check (status in ('pending', 'accepted', 'rejected'));
+
+-- ホスト（募集の投稿者）だけが返事（状態の変更）をできるようにする
+create policy "applications are updatable by post owner"
+  on applications for update
+  to authenticated
+  using (
+    exists (
+      select 1 from recruit_posts
+      where recruit_posts.id = applications.post_id
+      and recruit_posts.user_id = auth.uid()
+    )
+  )
+  with check (
+    exists (
+      select 1 from recruit_posts
+      where recruit_posts.id = applications.post_id
+      and recruit_posts.user_id = auth.uid()
+    )
+  );
+```
+
+続けて、**お断り後は送信できないようにする**設定も実行してください。
+
+```sql
+-- ===== 9.7: お断り後はメッセージを送れないようにする =====
+-- （会話履歴は残すので、削除の許可設定は作らない）
+
+-- お断りされた参加希望には、もうメッセージを送れないようにする。
+-- （画面側でも防いでいるが、データベース側でも二重に守る）
+drop policy if exists "messages are insertable by chat participants" on messages;
+
+create policy "messages are insertable by chat participants"
+  on messages for insert
+  to authenticated
+  with check (
+    auth.uid() = sender_id
+    and exists (
+      select 1
+      from applications
+      join recruit_posts on recruit_posts.id = applications.post_id
+      where applications.id = messages.application_id
+        and applications.status <> 'rejected'
+        and (
+          applications.applicant_id = auth.uid()
+          or recruit_posts.user_id = auth.uid()
+        )
+    )
+  );
+```
+
+> 補足: すでに届いている参加希望は、すべて `pending`（返事待ち）になります。
+
+### 9.7.2 動作確認の手順
+
+1. アカウントBから、アカウントAの募集に参加希望を送る。
+2. アカウントBで `/applications` を開き、「自分が送った参加希望」に
+   **「返事待ち」バッジ**が出ていることを確認する。
+3. アカウントAで `/applications` を開き、「自分の募集に届いた参加希望」に
+   **「承諾する」「お断りする」ボタン**が出ていることを確認する。
+4. 「承諾する」を押す。画面下に「参加希望を承諾しました」と出て、
+   ボタンが**「承諾済み」バッジ**に変わることを確認する。
+5. ページを再読み込みしても「承諾済み」のままであることを確認する。
+6. アカウントBで `/applications` を開き直し、状態が
+   **「承諾済み」**に変わっていることを確認する。
+7. 別の参加希望で、先にチャットを何通かやり取りしておく。
+8. アカウントAで「お断りする」を押す。
+   **「新しいメッセージを送れなくなります（会話履歴は残ります）」という
+   確認ダイアログ**が出ることを確認し、いったん**キャンセル**する
+   （何も変わらないことを確認）。
+9. もう一度「お断りする」を押して**OK**する。
+   - 状態が「お断り」になり、ボタンの表示が**「チャット履歴」**に
+     変わることを確認する。
+10. 「チャット履歴」を押してチャット画面を開く。
+    - **これまでの会話がそのまま残っている**ことを確認する。
+    - 送信欄が無くなり、「新しいメッセージは送れません。」という
+      案内が出ていることを確認する。
+11. アカウントBで `/applications` を開き直す。同じく「お断り」になり、
+    「チャット履歴」から会話を読み返せるが、送信できないことを確認する。
+
+---
+
 ## 10. 開発中だけの設定（本番公開前に必ず戻すこと）
 
 動作確認をやりやすくするために、本来の設定から変えている箇所があります。

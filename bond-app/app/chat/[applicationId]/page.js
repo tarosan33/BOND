@@ -9,6 +9,9 @@
 // 使わず、まずはシンプルな仕組みにしている）。
 // チャットを開いている間は、新着メッセージを取得するたびに「今読んだ」
 // 時刻を記録し、未読バッジがすぐ消えるようにしている。
+//
+// 参加希望がお断りされている場合は「読むだけ」の状態にする。
+// これまでの会話履歴はそのまま表示し、送信欄だけを出さない。
 
 import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -31,6 +34,8 @@ export default function ChatPage() {
   const [toastMessage, setToastMessage] = useState("");
   // 参加希望が見つからない・自分に関係ないチャットだった場合に true にする
   const [accessDenied, setAccessDenied] = useState(false);
+  // お断り済みで、読むだけの状態になっている場合に true にする
+  const [isClosed, setIsClosed] = useState(false);
 
   // 一番下までスクロールするための目印
   const bottomRef = useRef(null);
@@ -68,7 +73,7 @@ export default function ChatPage() {
       // この参加希望が自分に関係あるものか確認する
       const { data: application, error: applicationError } = await supabase
         .from("applications")
-        .select("id, post_id, applicant_id")
+        .select("id, post_id, applicant_id, status")
         .eq("id", applicationId)
         .single();
 
@@ -78,6 +83,10 @@ export default function ChatPage() {
         setIsLoading(false);
         return;
       }
+
+      // お断りされた参加希望は「読むだけ」にする。
+      // これまでの会話履歴は残したまま、送信欄だけを出さない。
+      setIsClosed(application.status === "rejected");
 
       const { data: post } = await supabase
         .from("recruit_posts")
@@ -197,17 +206,24 @@ export default function ChatPage() {
         <div ref={bottomRef} />
       </div>
 
-      <form className="chat-input-row" onSubmit={handleSend}>
-        <input
-          type="text"
-          value={newMessage}
-          onChange={(e) => setNewMessage(e.target.value)}
-          placeholder="メッセージを入力"
-        />
-        <button type="submit" className="button" disabled={isSending}>
-          {isSending ? "送信中..." : "送信"}
-        </button>
-      </form>
+      {isClosed ? (
+        <p className="post-meta">
+          この参加希望はお断りされたため、新しいメッセージは送れません。
+          これまでの会話は、そのまま残っています。
+        </p>
+      ) : (
+        <form className="chat-input-row" onSubmit={handleSend}>
+          <input
+            type="text"
+            value={newMessage}
+            onChange={(e) => setNewMessage(e.target.value)}
+            placeholder="メッセージを入力"
+          />
+          <button type="submit" className="button" disabled={isSending}>
+            {isSending ? "送信中..." : "送信"}
+          </button>
+        </form>
+      )}
     </div>
   );
 }
