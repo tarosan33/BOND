@@ -13,9 +13,10 @@
 // テーブルに応募の記録を1件作る。すでに応募済みの投稿には
 // ボタンの代わりに「応募済み」と表示する。
 //
-// 自分の投稿には「削除」ボタンも表示する。削除すると、その募集に
-// 届いた参加希望やチャットも一緒に消えるため、押したときに
-// 確認ダイアログでその点を知らせる。
+// 自分の投稿には「編集」「削除」ボタンも表示する。
+// 「編集」は /posts/[投稿ID]/edit に移動する。
+// 「削除」は、その募集に届いた参加希望やチャットも一緒に消えるため、
+// 押したときに確認ダイアログでその点を知らせる。
 //
 // パート・ジャンル・エリアで一覧を絞り込む機能もここにある。
 // 投稿はいったん全件取得しておき、絞り込みはブラウザ側（この画面のJavaScript）
@@ -338,6 +339,12 @@ export default function PostsPage() {
                   ))}
 
                   <div className="button-row">
+                    <Link
+                      href={`/posts/${post.id}/edit`}
+                      className="button button-secondary"
+                    >
+                      編集
+                    </Link>
                     <button
                       type="button"
                       className="button button-danger"

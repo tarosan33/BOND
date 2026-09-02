@@ -588,6 +588,64 @@ create policy "recruit_posts are deletable by owner"
 
 ---
 
+## 9.6 募集投稿の編集
+
+`/posts` の**自分の投稿**に「編集」ボタンが出るようになりました。
+押すと `/posts/[投稿ID]/edit` が開き、投稿時と同じ入力欄に今の内容が
+読み込まれた状態で表示されます。書き換えて「保存する」を押すと上書きされます。
+
+募集パートは、次のように自動で判断して保存されます。
+
+- チェックを外したパート → その行を削除する
+- 新しくチェックしたパート → 行を追加する（状態は「募集中」から始まる）
+- 状態（募集中／決定済み）だけ変えたパート → その行を更新する
+
+### 9.6.1 Supabaseに更新の許可設定を追加する
+
+**SupabaseのSQL Editor** で以下を実行してください。
+
+```sql
+-- ===== 9.6: 募集投稿の編集 =====
+-- 自分が投稿した募集だけ書き換えられる
+-- using     = 「どの行を変更してよいか」
+-- with check = 「変更した結果の行が条件を満たしているか」
+create policy "recruit_posts are updatable by owner"
+  on recruit_posts for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+-- 編集でパートのチェックを外したときに行を消せるようにする
+create policy "recruit_post_parts are deletable by post owner"
+  on recruit_post_parts for delete
+  to authenticated
+  using (
+    exists (
+      select 1 from recruit_posts
+      where recruit_posts.id = recruit_post_parts.post_id
+      and recruit_posts.user_id = auth.uid()
+    )
+  );
+```
+
+### 9.6.2 動作確認の手順
+
+1. アカウントAで `/posts` を開き、自分の投稿に「編集」ボタンが出ていることを確認する
+   （他の人の投稿には出ないことも確認する）。
+2. 「編集」を押し、タイトル・ジャンル・エリア・詳細・YouTube URLが
+   **今の内容で埋まった状態**で表示されることを確認する。
+3. タイトルを書き換えて「保存する」を押す。`/posts` に戻り、
+   一覧の表示が新しいタイトルになっていることを確認する。
+4. もう一度「編集」を開き、募集パートの**チェックを1つ外して**保存する。
+   一覧からそのパートのバッジが消えていることを確認する。
+5. 同じく編集画面で、**新しいパートにチェック**を入れて保存する。
+   一覧にそのパートが「募集中」で追加されていることを確認する。
+6. 「キャンセル」を押すと、保存せずに `/posts` に戻ることを確認する。
+7. 他の人の投稿のURL（例: `/posts/他人の投稿ID/edit`）を直接開くと、
+   「この募集を編集する権限がありません。」と表示されることを確認する。
+
+---
+
 ## 10. 開発中だけの設定（本番公開前に必ず戻すこと）
 
 動作確認をやりやすくするために、本来の設定から変えている箇所があります。
@@ -649,8 +707,9 @@ bond-app/
 │   ├── login/page.js           # ログインページ
 │   ├── profile/page.js         # プロフィール登録・編集ページ
 │   ├── posts/
-│   │   ├── page.js             # 募集一覧（パート/ジャンル/エリアで絞り込み、自分の投稿はパート状態を変更、他人の投稿には参加希望ボタン）
-│   │   └── new/page.js         # 募集投稿フォーム
+│   │   ├── page.js             # 募集一覧（絞り込み、自分の投稿は編集・削除・パート状態変更、他人の投稿には参加希望ボタン）
+│   │   ├── new/page.js         # 募集投稿フォーム
+│   │   └── [postId]/edit/page.js  # 募集の編集フォーム
 │   ├── applications/page.js    # 参加希望の一覧（送った分・届いた分、チャットへの入口・未読/新着バッジ）
 │   └── chat/
 │       └── [applicationId]/page.js  # 参加希望1件ごとの1対1チャット画面
