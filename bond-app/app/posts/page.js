@@ -314,7 +314,8 @@ export default function PostsPage() {
                 )}
               </h2>
               <p className="post-meta">
-                投稿者: {post.hostName}
+                投稿者:{" "}
+                <Link href={`/users/${post.user_id}`}>{post.hostName}</Link>
                 {post.genres?.length > 0 &&
                   ` ／ ジャンル: ${post.genres.join("・")}`}
                 {post.area && ` ／ エリア: ${region ? `${region} ` : ""}${post.area}`}
@@ -402,6 +403,13 @@ export default function PostsPage() {
                           : "参加希望"}
                       </button>
                     )}
+                    {/* 応募する前に、どんな人が募集しているか確認できるようにする */}
+                    <Link
+                      href={`/users/${post.user_id}`}
+                      className="button button-secondary"
+                    >
+                      投稿者のプロフィール
+                    </Link>
                   </div>
                 </>
               )}

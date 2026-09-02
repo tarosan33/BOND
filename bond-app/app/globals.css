@@ -235,6 +235,12 @@ body {
   color: #555;
 }
 
+/* 投稿者名など、文中のリンクはクリックできると分かるようにする */
+.post-meta a {
+  color: var(--color-primary);
+  text-decoration: underline;
+}
+
 .part-badges {
   display: flex;
   flex-wrap: wrap;
@@ -256,6 +262,28 @@ body {
 .badge-filled {
   background: #ececec;
   color: #666;
+}
+
+/* 他の人のプロフィール表示（項目名と内容を縦に並べる） */
+.profile-view {
+  margin: 1rem 0;
+}
+
+.profile-view dt {
+  font-size: 0.85rem;
+  color: #666;
+  margin-top: 1rem;
+}
+
+.profile-view dd {
+  margin: 0.2rem 0 0;
+  font-size: 1rem;
+}
+
+/* 自己紹介は改行をそのまま表示する */
+.profile-bio {
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 /* 募集一覧のタイトル横に出る「新着」バッジ */

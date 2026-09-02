@@ -23,6 +23,8 @@ export default function ProfilePage() {
   // ジャンルは複数選べるので、文字列ではなく配列で持つ
   const [genres, setGenres] = useState([]);
   const [area, setArea] = useState("");
+  const [bio, setBio] = useState("");
+  const [favoriteBands, setFavoriteBands] = useState("");
 
   useEffect(() => {
     async function loadProfile() {
@@ -38,7 +40,7 @@ export default function ProfilePage() {
       // 自分のプロフィール行を探す（まだ無ければ null が返る）
       const { data: profile } = await supabase
         .from("profiles")
-        .select("display_name, part, genres, area")
+        .select("display_name, part, genres, area, bio, favorite_bands")
         .eq("id", user.id)
         .maybeSingle();
 
@@ -47,6 +49,8 @@ export default function ProfilePage() {
         setPart(profile.part ?? PART_OPTIONS[0]);
         setGenres(profile.genres ?? []);
         setArea(profile.area ?? "");
+        setBio(profile.bio ?? "");
+        setFavoriteBands(profile.favorite_bands ?? "");
       }
 
       setIsLoading(false);
@@ -76,6 +80,8 @@ export default function ProfilePage() {
       part,
       genres,
       area,
+      bio,
+      favorite_bands: favoriteBands,
       updated_at: new Date().toISOString(),
     });
 
@@ -128,6 +134,24 @@ export default function ProfilePage() {
         <label>
           活動エリア
           <AreaSelect value={area} onChange={setArea} />
+        </label>
+        <label>
+          好きなバンド（任意）
+          <textarea
+            rows={4}
+            placeholder="1行に1組ずつ書いても、まとめて書いても構いません"
+            value={favoriteBands}
+            onChange={(e) => setFavoriteBands(e.target.value)}
+          />
+        </label>
+        <label>
+          自己紹介（任意）
+          <textarea
+            rows={4}
+            placeholder="経験年数、活動の頻度、どんなバンドを組みたいかなど"
+            value={bio}
+            onChange={(e) => setBio(e.target.value)}
+          />
         </label>
         {statusMessage && <p>{statusMessage}</p>}
         <button type="submit" className="button" disabled={isSaving}>

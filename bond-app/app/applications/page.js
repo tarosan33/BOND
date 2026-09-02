@@ -164,6 +164,7 @@ export default function ApplicationsPage() {
               hostName: post
                 ? hostNameById.get(post.user_id) || "名前未設定のユーザー"
                 : "-",
+              hostId: post?.user_id ?? null,
               unread: unreadIds.has(row.id),
               status: row.status ?? "pending",
               lastMessageAt: lastMessageTimes.get(row.id) ?? null,
@@ -180,6 +181,7 @@ export default function ApplicationsPage() {
             postTitle: myPostTitleById.get(row.post_id) ?? "(削除された募集)",
             applicantName:
               applicantNameById.get(row.applicant_id) || "名前未設定のユーザー",
+            applicantId: row.applicant_id,
             unread: unreadIds.has(row.id),
             isNew: !lastReadAt || row.created_at > lastReadAt,
             status: row.status ?? "pending",
@@ -257,7 +259,16 @@ export default function ApplicationsPage() {
           {sentApplications.map((application) => (
             <article key={application.id} className="post-card">
               <p>{application.postTitle}</p>
-              <p className="post-meta">投稿者: {application.hostName}</p>
+              <p className="post-meta">
+                投稿者:{" "}
+                {application.hostId ? (
+                  <Link href={`/users/${application.hostId}`}>
+                    {application.hostName}
+                  </Link>
+                ) : (
+                  application.hostName
+                )}
+              </p>
               <div className="button-row">
                 {/* お断り後も、これまでの会話は読み返せる（送信だけできない） */}
                 <Link href={`/chat/${application.id}`} className="button">
@@ -285,7 +296,12 @@ export default function ApplicationsPage() {
           {receivedApplications.map((application) => (
             <article key={application.id} className="post-card">
               <p>{application.postTitle}</p>
-              <p className="post-meta">応募者: {application.applicantName}</p>
+              <p className="post-meta">
+                応募者:{" "}
+                <Link href={`/users/${application.applicantId}`}>
+                  {application.applicantName}
+                </Link>
+              </p>
               <div className="button-row">
                 {/* お断り後も、これまでの会話は読み返せる（送信だけできない） */}
                 <Link href={`/chat/${application.id}`} className="button">
