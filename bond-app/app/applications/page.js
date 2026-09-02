@@ -81,7 +81,7 @@ export default function ApplicationsPage() {
       const { data: sentPosts } = sentPostIds.length
         ? await supabase
             .from("recruit_posts")
-            .select("id, title, user_id")
+            .select("id, title, user_id, group_chat_created_at")
             .in("id", sentPostIds)
         : { data: [] };
 
@@ -165,6 +165,9 @@ export default function ApplicationsPage() {
                 ? hostNameById.get(post.user_id) || "名前未設定のユーザー"
                 : "-",
               hostId: post?.user_id ?? null,
+              postId: row.post_id,
+              // 承諾されていて、かつホストがグループを作っていれば入口を出す
+              hasGroupChat: Boolean(post?.group_chat_created_at),
               unread: unreadIds.has(row.id),
               status: row.status ?? "pending",
               lastMessageAt: lastMessageTimes.get(row.id) ?? null,
@@ -276,6 +279,16 @@ export default function ApplicationsPage() {
                     ? "チャット履歴"
                     : "チャット"}
                 </Link>
+                {/* 承諾され、ホストがグループを作っていればそこにも入れる */}
+                {application.status === "accepted" &&
+                  application.hasGroupChat && (
+                    <Link
+                      href={`/groups/${application.postId}`}
+                      className="button button-secondary"
+                    >
+                      グループチャット
+                    </Link>
+                  )}
                 <span className={`badge badge-${application.status}`}>
                   {APPLICATION_STATUS_LABELS[application.status]}
                 </span>

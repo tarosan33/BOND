@@ -32,6 +32,7 @@ import AreaSelect from "@/app/components/AreaSelect";
 import GenreCheckboxes from "@/app/components/GenreCheckboxes";
 import Toast from "@/app/components/Toast";
 import { getPostsLastReadAt, markPostsPageAsRead } from "@/lib/posts";
+import { createGroupChat } from "@/lib/group";
 
 export default function PostsPage() {
   const router = useRouter();
@@ -47,6 +48,8 @@ export default function PostsPage() {
   const [toastMessage, setToastMessage] = useState("");
   // 削除ボタンを押してから応答が返るまでのあいだ、二重で押せないようにする
   const [deletingPostId, setDeletingPostId] = useState(null);
+  // グループチャット作成中の投稿ID（同じく二重押し防止）
+  const [creatingGroupPostId, setCreatingGroupPostId] = useState(null);
 
   // 絞り込み条件。パート・エリアは「未選択=すべて」、ジャンルは複数選択可。
   const [filterPart, setFilterPart] = useState("");
@@ -67,7 +70,7 @@ export default function PostsPage() {
       const { data: postRows, error: postsError } = await supabase
         .from("recruit_posts")
         .select(
-          "id, title, genres, area, youtube_url, description, user_id, created_at, recruit_post_parts(id, part, status)"
+          "id, title, genres, area, youtube_url, description, user_id, created_at, group_chat_created_at, recruit_post_parts(id, part, status)"
         )
         .order("created_at", { ascending: false });
 
@@ -100,12 +103,35 @@ export default function PostsPage() {
       const lastReadAt = await getPostsLastReadAt(user.id);
       await markPostsPageAsRead(user.id);
 
+      // 自分の投稿について、「承諾済み」の応募者が何人いるかを数える。
+      // 1人以上いれば「グループチャットを作る」ボタンを出す。
+      const myPostIds = postRows
+        .filter((post) => post.user_id === user.id)
+        .map((post) => post.id);
+
+      const { data: acceptedRows } = myPostIds.length
+        ? await supabase
+            .from("applications")
+            .select("post_id")
+            .in("post_id", myPostIds)
+            .eq("status", "accepted")
+        : { data: [] };
+
+      const acceptedCountByPostId = new Map();
+      for (const row of acceptedRows ?? []) {
+        acceptedCountByPostId.set(
+          row.post_id,
+          (acceptedCountByPostId.get(row.post_id) ?? 0) + 1
+        );
+      }
+
       const merged = postRows.map((post) => ({
         ...post,
         hostName: displayNameById.get(post.user_id) || "名前未設定のユーザー",
         isNew:
           post.user_id !== user.id &&
           (!lastReadAt || post.created_at > lastReadAt),
+        acceptedCount: acceptedCountByPostId.get(post.id) ?? 0,
       }));
 
       setPosts(merged);
@@ -144,6 +170,31 @@ export default function PostsPage() {
 
     setAppliedPostIds((prev) => new Set(prev).add(postId));
     setToastMessage("参加希望を送りました");
+  }
+
+  // 「グループチャットを作る」を押したときの処理。
+  // 作成後は、ホストと承諾された応募者がグループチャットを使えるようになる。
+  async function handleCreateGroup(postId) {
+    setErrorMessage("");
+    setCreatingGroupPostId(postId);
+
+    const error = await createGroupChat(postId);
+
+    setCreatingGroupPostId(null);
+
+    if (error) {
+      setErrorMessage(`グループチャットの作成に失敗しました: ${error.message}`);
+      return;
+    }
+
+    setPosts((prevPosts) =>
+      prevPosts.map((post) =>
+        post.id === postId
+          ? { ...post, group_chat_created_at: new Date().toISOString() }
+          : post
+      )
+    );
+    setToastMessage("グループチャットを作成しました");
   }
 
   // 「削除」ボタンを押したときの処理。
@@ -352,6 +403,28 @@ export default function PostsPage() {
                       </select>
                     </div>
                   ))}
+
+                  {/* 承諾した応募者がいれば、グループチャットを始められる */}
+                  {post.acceptedCount > 0 && (
+                    <div className="button-row">
+                      {post.group_chat_created_at ? (
+                        <Link href={`/groups/${post.id}`} className="button">
+                          グループチャット（{post.acceptedCount + 1}人）
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          className="button"
+                          disabled={creatingGroupPostId === post.id}
+                          onClick={() => handleCreateGroup(post.id)}
+                        >
+                          {creatingGroupPostId === post.id
+                            ? "作成中..."
+                            : `グループチャットを作る（承諾済み ${post.acceptedCount}人）`}
+                        </button>
+                      )}
+                    </div>
+                  )}
 
                   <div className="button-row">
                     <Link

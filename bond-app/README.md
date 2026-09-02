@@ -898,6 +898,113 @@ alter table profiles add column if not exists favorite_bands text;
 
 ---
 
+## 9.11 グループチャット
+
+メンバーが集まったら、**募集1件につき1つのグループチャット**でまとめて
+やり取りできるようになりました。
+
+- 参加者は「ホスト（募集の投稿者）」＋「その募集で**承諾された**応募者全員」
+- ホストが `/posts` の自分の投稿にある
+  **「グループチャットを作る」ボタン**を押すと始まる
+  （承諾した応募者が1人以上いるときだけボタンが出る）
+- 作成後は、ホストは `/posts` から、承諾された応募者は `/applications` から
+  「グループチャット」ボタンで入れる
+- 3人以上になるので、相手の吹き出しには**発言者の名前**が出る
+
+> **参加者リスト用のテーブルは作っていません。**
+> 「ホスト＋承諾済みの応募者」という条件から自動的に決まるので、
+> あとから承諾した人も、そのままグループに入れます。
+
+### 9.11.1 Supabaseにテーブルと列を追加する
+
+**SupabaseのSQL Editor** で以下を実行してください。
+
+```sql
+-- ===== 9.11: グループチャット =====
+-- 「グループを作ったかどうか」を募集に持たせる（空ならまだ作られていない）
+alter table recruit_posts
+  add column if not exists group_chat_created_at timestamptz;
+
+-- グループチャットのメッセージ
+create table group_messages (
+  id uuid primary key default gen_random_uuid(),
+  post_id uuid not null references recruit_posts (id) on delete cascade,
+  sender_id uuid not null references auth.users (id) on delete cascade,
+  body text not null,
+  created_at timestamptz default now()
+);
+
+alter table group_messages enable row level security;
+
+-- 読めるのは、その募集のホストか、承諾された応募者だけ
+create policy "group_messages are viewable by group members"
+  on group_messages for select
+  to authenticated
+  using (
+    exists (
+      select 1 from recruit_posts
+      where recruit_posts.id = group_messages.post_id
+      and recruit_posts.user_id = auth.uid()
+    )
+    or exists (
+      select 1 from applications
+      where applications.post_id = group_messages.post_id
+      and applications.applicant_id = auth.uid()
+      and applications.status = 'accepted'
+    )
+  );
+
+-- 送れるのも同じメンバーだけ。さらに sender_id は必ず自分自身であること
+create policy "group_messages are insertable by group members"
+  on group_messages for insert
+  to authenticated
+  with check (
+    auth.uid() = sender_id
+    and (
+      exists (
+        select 1 from recruit_posts
+        where recruit_posts.id = group_messages.post_id
+        and recruit_posts.user_id = auth.uid()
+      )
+      or exists (
+        select 1 from applications
+        where applications.post_id = group_messages.post_id
+        and applications.applicant_id = auth.uid()
+        and applications.status = 'accepted'
+      )
+    )
+  );
+
+create index if not exists group_messages_post_id_created_at_idx
+  on group_messages (post_id, created_at);
+```
+
+> `applications` の閲覧許可は「応募者本人かホストだけ」ですが、
+> グループの参加者一覧を出すために、ホストは承諾済みの応募者を読めます。
+> 応募者側の画面では自分の分だけが見えるため、参加者名の一覧は
+> ホストと同じようには見えないことがあります（表示だけの制限で、
+> やり取り自体は問題なくできます）。
+
+### 9.11.2 動作確認の手順
+
+1. アカウントAで募集を投稿し、アカウントBから参加希望を送る。
+2. アカウントAで `/applications` を開き、その参加希望を**承諾する**。
+3. アカウントAで `/posts` を開く。自分の投稿に
+   **「グループチャットを作る（承諾済み 1人）」ボタン**が出ていることを確認する。
+   - まだ誰も承諾していない募集には、このボタンが出ないことも確認する。
+4. ボタンを押す。「グループチャットを作成しました」と出て、表示が
+   **「グループチャット（2人）」**に変わることを確認する。
+5. 押してグループチャットを開き、メッセージを送る。
+6. アカウントBで `/applications` を開き、承諾された行に
+   **「グループチャット」ボタン**が出ていることを確認する。
+7. アカウントBでグループチャットを開き、アカウントAのメッセージが
+   **発言者名つきの左側の吹き出し**で表示されることを確認する。返信も送ってみる。
+8. お断りされた（または返事待ちの）アカウントでグループチャットのURL
+   （`/groups/募集ID`）を直接開くと、「参加する権限がありません。」と
+   表示されることを確認する。
+
+---
+
 ## 10. 開発中だけの設定（本番公開前に必ず戻すこと）
 
 動作確認をやりやすくするために、本来の設定から変えている箇所があります。
@@ -965,14 +1072,17 @@ bond-app/
 │   │   ├── new/page.js         # 募集投稿フォーム
 │   │   └── [postId]/edit/page.js  # 募集の編集フォーム
 │   ├── applications/page.js    # 参加希望の一覧（送った分・届いた分、チャットへの入口・未読/新着バッジ）
-│   └── chat/
-│       └── [applicationId]/page.js  # 参加希望1件ごとの1対1チャット画面
+│   ├── chat/
+│   │   └── [applicationId]/page.js  # 参加希望1件ごとの1対1チャット画面
+│   └── groups/
+│       └── [postId]/page.js    # 募集1件ごとのグループチャット画面
 ├── lib/
 │   ├── supabaseClient.js       # Supabaseへの接続設定（1箇所にまとめている）
 │   ├── constants.js            # パート・ジャンル・エリアの選択肢
 │   ├── chat.js                 # チャットの未読判定・既読記録の共通処理
 │   ├── applications.js         # 参加希望の状態・新着判定・既読記録の共通処理
 │   ├── posts.js                # 新着の募集の判定・既読記録の共通処理
+│   ├── group.js                # グループチャットの作成・参加者判定の共通処理
 │   └── youtube.js              # YouTube URL → 埋め込み用URLへの変換
 ├── .env.local.example          # 環境変数の見本（実際の値は .env.local に書く）
 └── README.md                   # このファイル
