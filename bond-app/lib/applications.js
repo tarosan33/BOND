@@ -29,6 +29,18 @@ export async function respondToApplication(applicationId, status) {
   return error;
 }
 
+// 自分が送った参加希望の「今の状態」を { 参加希望ID: 状態 } の形で返す。
+// ナビゲーションバーがこれを数秒おきに取得し、前回と見比べて
+// 「返事が来た」ことに気づくために使う。
+export async function getMySentApplicationStatuses(userId) {
+  const { data } = await supabase
+    .from("applications")
+    .select("id, status")
+    .eq("applicant_id", userId);
+
+  return new Map((data ?? []).map((row) => [row.id, row.status ?? "pending"]));
+}
+
 // ログイン中のユーザーが最後に "/applications" を開いて確認した時刻を返す。
 // 一度も開いたことがなければ null を返す。
 export async function getApplicationsLastReadAt(userId) {

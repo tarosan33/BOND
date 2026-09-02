@@ -64,6 +64,27 @@ export async function getUnreadApplicationIds(userId, applicationIds) {
   return unread;
 }
 
+// 渡された参加希望IDごとに、「最後にメッセージが送られた時刻」を
+// { 参加希望ID: 時刻 } の形で返す。送り主は問わない（自分の送信も含む）。
+// /applications の並び替え（やり取りが新しいものを上に出す）に使う。
+export async function getLastMessageTimes(applicationIds) {
+  if (applicationIds.length === 0) return new Map();
+
+  const { data } = await supabase
+    .from("messages")
+    .select("application_id, created_at")
+    .in("application_id", applicationIds);
+
+  const lastTimeById = new Map();
+  for (const message of data ?? []) {
+    const current = lastTimeById.get(message.application_id);
+    if (!current || message.created_at > current) {
+      lastTimeById.set(message.application_id, message.created_at);
+    }
+  }
+  return lastTimeById;
+}
+
 // 「今、自分がこのチャットを読んだ」ことを記録する。
 // すでに記録があれば上書き（upsert）する。
 export async function markApplicationAsRead(userId, applicationId) {

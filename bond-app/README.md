@@ -533,6 +533,13 @@ create policy "application_reads are updatable by owner"
 - 相手からの新着メッセージが届くと、どの画面を見ていても
   「新着メッセージが届きました」と出る
   （ナビバーが5秒おきに未読件数を確認しており、件数が増えたときに表示する）
+- 自分の募集に新しい参加希望が届くと「新しい参加希望が届きました」と出る
+- 自分が送った参加希望に返事が来ると
+  「参加希望が承諾されました」「参加希望がお断りされました」と出る
+
+> どの通知も、ナビバーが5秒おきに状態を確認し、**前回と変わったときだけ**
+> 表示する仕組みです。ページを開いた直後に、前からあった分をまとめて
+> 通知してしまわないようにしています。
 
 ### 動作確認の手順
 
@@ -542,6 +549,13 @@ create policy "application_reads are updatable by owner"
 3. 相手側のアカウントで、チャット画面以外（例: `/posts`）を開いた状態にしておき、
    もう片方のアカウントからメッセージを送る。5秒以内に画面下へ
    「新着メッセージが届きました」と出ることを確認する。
+4. アカウントAで `/applications` をいったん開いて確認済みにしてから、
+   別の画面（例: `/posts`）を開いた状態にしておく。アカウントBから
+   アカウントAの募集に参加希望を送ると、5秒以内にアカウントAの画面下へ
+   「新しい参加希望が届きました」と出ることを確認する。
+5. アカウントBで画面を開いたままにし、アカウントAでその参加希望を承諾する。
+   5秒以内にアカウントBの画面下へ「参加希望が承諾されました」と
+   出ることを確認する（お断りの場合は「参加希望がお断りされました」）。
 
 ---
 
@@ -766,6 +780,86 @@ create policy "messages are insertable by chat participants"
 
 ---
 
+## 9.8 募集一覧の「新着」バッジ
+
+`/posts` の一覧で、**前回一覧を見た後に投稿された、他の人の募集**には
+タイトル横に「新着」バッジが出ます（自分の投稿には付きません）。
+
+- `/posts` を開くとその時点で確認済みになり、次に開いたときは消える
+
+> ナビゲーションバーの「募集一覧」に件数バッジを出す案もありましたが、
+> 常に数字が出て煩わしいため、一覧内の「新着」バッジだけにしています。
+
+参加希望と同じ考え方で、「最後に一覧を見た時刻」を `post_reads` に記録し、
+それより後の投稿を新着として判定しています。
+
+### 9.8.1 Supabaseにテーブルを追加する
+
+**SupabaseのSQL Editor** で以下を実行してください。
+
+```sql
+-- ===== 9.8: 募集一覧の新着件数 =====
+create table post_reads (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  last_read_at timestamptz not null default now()
+);
+
+alter table post_reads enable row level security;
+
+-- いつ一覧を見たかの記録は、自分の分だけ読み書きできる
+create policy "post_reads are viewable by owner"
+  on post_reads for select
+  to authenticated
+  using (auth.uid() = user_id);
+
+create policy "post_reads are insertable by owner"
+  on post_reads for insert
+  to authenticated
+  with check (auth.uid() = user_id);
+
+create policy "post_reads are updatable by owner"
+  on post_reads for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+```
+
+### 9.8.2 動作確認の手順
+
+1. アカウントAで `/posts` を開いておく（確認済みの状態にする）。
+2. アカウントBで新しい募集を投稿する。
+3. アカウントAで `/posts` を開き直す。その投稿のタイトル横に
+   **「新着」バッジ**が出ていることを確認する。
+4. ページを再読み込みすると「新着」バッジが消えることを確認する
+   （開いた時点で確認済みになるため）。
+5. 自分で募集を投稿しても、自分の投稿には「新着」が付かないことを確認する。
+
+---
+
+## 9.9 参加希望一覧の並び順
+
+`/applications` の2つのリスト（送った分・届いた分）が、
+**対応が必要なものほど上に来る**ように並ぶようになりました。
+追加のSupabase設定は不要です。
+
+並び順のルールは次のとおりです。
+
+1. **未読があるもの**を一番上にする
+2. その次は、**最後にメッセージがあった時刻が新しい順**（自分の送信も含む）
+3. まだメッセージが1件もないものは、参加希望が届いた時刻を代わりに使う
+
+### 動作確認の手順
+
+1. 参加希望を3件以上作り、それぞれチャットのやり取りの有無・時刻を変えておく。
+2. `/applications` を開き、**未読バッジが付いているものが一番上**に
+   来ていることを確認する。
+3. 未読を読んでから再度 `/applications` を開き、
+   **最後にやり取りした時刻が新しい順**に並んでいることを確認する。
+4. 一番下に近いチャットで新しくメッセージを送り、`/applications` に戻る。
+   そのチャットが**上に移動している**ことを確認する。
+
+---
+
 ## 10. 開発中だけの設定（本番公開前に必ず戻すこと）
 
 動作確認をやりやすくするために、本来の設定から変えている箇所があります。
@@ -837,7 +931,8 @@ bond-app/
 │   ├── supabaseClient.js       # Supabaseへの接続設定（1箇所にまとめている）
 │   ├── constants.js            # パート・ジャンル・エリアの選択肢
 │   ├── chat.js                 # チャットの未読判定・既読記録の共通処理
-│   ├── applications.js         # 新着の参加希望の判定・既読記録の共通処理
+│   ├── applications.js         # 参加希望の状態・新着判定・既読記録の共通処理
+│   ├── posts.js                # 新着の募集の判定・既読記録の共通処理
 │   └── youtube.js              # YouTube URL → 埋め込み用URLへの変換
 ├── .env.local.example          # 環境変数の見本（実際の値は .env.local に書く）
 └── README.md                   # このファイル

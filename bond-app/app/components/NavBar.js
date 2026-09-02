@@ -5,11 +5,13 @@
 // ログイン状態を監視して、「未ログイン用のリンク」と
 // 「ログイン中用のリンク（プロフィール・ログアウト）」を出し分ける。
 //
-// ログイン中は、未読のチャットがある件数と、自分の募集に届いた新着の
-// 参加希望件数を数秒おきに取得し、「参加希望」リンクの横に
-// （合計の）件数バッジとして表示する。
-// 未読チャットの件数が増えたとき（＝新着メッセージが届いたとき）は、
-// 今どの画面を見ていても気づけるように、ここから通知（トースト）も出す。
+// ログイン中は、未読チャットの件数と新着の参加希望の件数を数秒おきに取得し、
+// その合計を「参加希望」リンクの横に件数バッジとして表示する。
+// また、今どの画面を見ていても気づけるように、次の3つが起きたときは
+// ここから通知（トースト）を出す。
+//   ・新着メッセージが届いた（未読チャットの件数が増えた）
+//   ・自分の募集に新しい参加希望が届いた
+//   ・自分が送った参加希望に返事（承諾／お断り）が来た
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -18,6 +20,7 @@ import { getMyApplicationIds, getUnreadApplicationIds } from "@/lib/chat";
 import {
   getApplicationsLastReadAt,
   getNewApplicationCount,
+  getMySentApplicationStatuses,
 } from "@/lib/applications";
 import Toast from "@/app/components/Toast";
 
@@ -29,10 +32,13 @@ export default function NavBar() {
   // 自分の募集に届いた、まだ確認していない参加希望の件数
   const [newApplicationCount, setNewApplicationCount] = useState(0);
   const [toastMessage, setToastMessage] = useState("");
-  // 直前に確認した未読件数を覚えておき、「増えたとき」だけ通知を出すために使う
-  // （null は「まだ一度も確認していない」の意味。ページを開いた直後に
-  // 前から未読だった分をすべて通知してしまわないようにするため）
+  // 直前に確認した内容を覚えておき、「変化したとき」だけ通知を出すために使う。
+  // null は「まだ一度も確認していない」の意味（ページを開いた直後に、
+  // 前からあった分をすべて通知してしまわないようにするため）。
   const previousUnreadCountRef = useRef(null);
+  const previousNewApplicationCountRef = useRef(null);
+  // 自分が送った参加希望の状態 { 参加希望ID: 状態 }
+  const previousSentStatusesRef = useRef(null);
 
   useEffect(() => {
     // ページを開いたときに、今のログイン状態を取得する
@@ -56,6 +62,8 @@ export default function NavBar() {
       setUnreadCount(0);
       setNewApplicationCount(0);
       previousUnreadCountRef.current = null;
+      previousNewApplicationCountRef.current = null;
+      previousSentStatusesRef.current = null;
       return;
     }
 
@@ -67,16 +75,46 @@ export default function NavBar() {
 
       const lastReadAt = await getApplicationsLastReadAt(user.id);
       const newCount = await getNewApplicationCount(user.id, lastReadAt);
+      const sentStatuses = await getMySentApplicationStatuses(user.id);
 
       if (!isCancelled) {
-        // 直前に確認した件数より増えていたら、新着メッセージの通知を出す
+        // 前回と見比べて、変化があったものだけ通知する。
+        // 同時に複数起きた場合は、より重要な「返事が来た」を優先する。
+        let message = "";
+
         if (
           previousUnreadCountRef.current !== null &&
           unreadIds.size > previousUnreadCountRef.current
         ) {
-          setToastMessage("新着メッセージが届きました");
+          message = "新着メッセージが届きました";
         }
+
+        if (
+          previousNewApplicationCountRef.current !== null &&
+          newCount > previousNewApplicationCountRef.current
+        ) {
+          message = "新しい参加希望が届きました";
+        }
+
+        // 自分が送った参加希望が「返事待ち」から変わっていたら、その結果を伝える
+        const previousStatuses = previousSentStatusesRef.current;
+        if (previousStatuses) {
+          for (const [applicationId, status] of sentStatuses) {
+            const previousStatus = previousStatuses.get(applicationId);
+            if (previousStatus === "pending" && status !== "pending") {
+              message =
+                status === "accepted"
+                  ? "参加希望が承諾されました"
+                  : "参加希望がお断りされました";
+            }
+          }
+        }
+
+        if (message) setToastMessage(message);
+
         previousUnreadCountRef.current = unreadIds.size;
+        previousNewApplicationCountRef.current = newCount;
+        previousSentStatusesRef.current = sentStatuses;
 
         setUnreadCount(unreadIds.size);
         setNewApplicationCount(newCount);

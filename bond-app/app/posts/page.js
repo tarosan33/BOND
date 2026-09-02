@@ -31,6 +31,7 @@ import { PART_OPTIONS, getRegionByPrefecture } from "@/lib/constants";
 import AreaSelect from "@/app/components/AreaSelect";
 import GenreCheckboxes from "@/app/components/GenreCheckboxes";
 import Toast from "@/app/components/Toast";
+import { getPostsLastReadAt, markPostsPageAsRead } from "@/lib/posts";
 
 export default function PostsPage() {
   const router = useRouter();
@@ -94,9 +95,17 @@ export default function PostsPage() {
         (profileRows ?? []).map((profile) => [profile.id, profile.display_name])
       );
 
+      // 前回このページを見た時刻より後に投稿された、他の人の募集を「新着」とする。
+      // 判定に使ったら、この時点で「今見た」ことを記録しておく。
+      const lastReadAt = await getPostsLastReadAt(user.id);
+      await markPostsPageAsRead(user.id);
+
       const merged = postRows.map((post) => ({
         ...post,
         hostName: displayNameById.get(post.user_id) || "名前未設定のユーザー",
+        isNew:
+          post.user_id !== user.id &&
+          (!lastReadAt || post.created_at > lastReadAt),
       }));
 
       setPosts(merged);
@@ -298,7 +307,12 @@ export default function PostsPage() {
 
           return (
             <article key={post.id} className="post-card">
-              <h2>{post.title}</h2>
+              <h2>
+                {post.title}
+                {post.isNew && (
+                  <span className="badge badge-open post-new-badge">新着</span>
+                )}
+              </h2>
               <p className="post-meta">
                 投稿者: {post.hostName}
                 {post.genres?.length > 0 &&

@@ -10,12 +10,15 @@
 //
 // 届いた参加希望には「承諾する」「お断りする」ボタンを出し、ホストが返事を
 // できるようにする。送った側には、その結果を状態バッジとして表示する。
+//
+// 一覧の並び順は「未読があるもの → やり取りが新しいもの」の順にして、
+// 対応が必要なチャットが上に来るようにしている。
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/lib/supabaseClient";
-import { getUnreadApplicationIds } from "@/lib/chat";
+import { getUnreadApplicationIds, getLastMessageTimes } from "@/lib/chat";
 import {
   getApplicationsLastReadAt,
   markApplicationsPageAsRead,
@@ -23,6 +26,22 @@ import {
   APPLICATION_STATUS_LABELS,
 } from "@/lib/applications";
 import Toast from "@/app/components/Toast";
+
+// 一覧の並び順を決める関数。
+// ①未読があるものを一番上に
+// ②その次は、最後にメッセージがあった時刻が新しい順
+// ③まだメッセージが1件もないものは、参加希望が届いた時刻を代わりに使う
+// （時刻は "2026-09-02T04:00:00Z" のような文字列なので、文字列の比較で
+//   そのまま新しい順に並べられる）
+function sortByRecentActivity(rows) {
+  return [...rows].sort((a, b) => {
+    if (a.unread !== b.unread) return a.unread ? -1 : 1;
+
+    const aTime = a.lastMessageAt ?? a.createdAt;
+    const bTime = b.lastMessageAt ?? b.createdAt;
+    return bTime.localeCompare(aTime);
+  });
+}
 
 export default function ApplicationsPage() {
   const router = useRouter();
@@ -124,6 +143,9 @@ export default function ApplicationsPage() {
       ];
       const unreadIds = await getUnreadApplicationIds(user.id, allApplicationIds);
 
+      // 並び替えに使う「最後にメッセージがあった時刻」をまとめて取得する
+      const lastMessageTimes = await getLastMessageTimes(allApplicationIds);
+
       // ----- 新着の参加希望の判定 -----
       // 「前回このページを開いた時刻」より後に届いた参加希望を新着として扱う。
       // 判定に使ったら、この時点で「今開いた」ことを記録しておく
@@ -132,32 +154,38 @@ export default function ApplicationsPage() {
       await markApplicationsPageAsRead(user.id);
 
       setSentApplications(
-        sentRows.map((row) => {
-          const post = postById.get(row.post_id);
-          return {
-            id: row.id,
-            createdAt: row.created_at,
-            postTitle: post?.title ?? "(削除された募集)",
-            hostName: post
-              ? hostNameById.get(post.user_id) || "名前未設定のユーザー"
-              : "-",
-            unread: unreadIds.has(row.id),
-            status: row.status ?? "pending",
-          };
-        })
+        sortByRecentActivity(
+          sentRows.map((row) => {
+            const post = postById.get(row.post_id);
+            return {
+              id: row.id,
+              createdAt: row.created_at,
+              postTitle: post?.title ?? "(削除された募集)",
+              hostName: post
+                ? hostNameById.get(post.user_id) || "名前未設定のユーザー"
+                : "-",
+              unread: unreadIds.has(row.id),
+              status: row.status ?? "pending",
+              lastMessageAt: lastMessageTimes.get(row.id) ?? null,
+            };
+          })
+        )
       );
 
       setReceivedApplications(
-        (receivedRows ?? []).map((row) => ({
-          id: row.id,
-          createdAt: row.created_at,
-          postTitle: myPostTitleById.get(row.post_id) ?? "(削除された募集)",
-          applicantName:
-            applicantNameById.get(row.applicant_id) || "名前未設定のユーザー",
-          unread: unreadIds.has(row.id),
-          isNew: !lastReadAt || row.created_at > lastReadAt,
-          status: row.status ?? "pending",
-        }))
+        sortByRecentActivity(
+          (receivedRows ?? []).map((row) => ({
+            id: row.id,
+            createdAt: row.created_at,
+            postTitle: myPostTitleById.get(row.post_id) ?? "(削除された募集)",
+            applicantName:
+              applicantNameById.get(row.applicant_id) || "名前未設定のユーザー",
+            unread: unreadIds.has(row.id),
+            isNew: !lastReadAt || row.created_at > lastReadAt,
+            status: row.status ?? "pending",
+            lastMessageAt: lastMessageTimes.get(row.id) ?? null,
+          }))
+        )
       );
 
       setIsLoading(false);
