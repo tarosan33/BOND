@@ -119,6 +119,13 @@ body {
   border: 1px solid var(--color-primary);
 }
 
+/* 削除など、取り消せない操作のボタン。誤って押さないよう赤系にする */
+.button-danger {
+  background: white;
+  color: #d33;
+  border: 1px solid #d33;
+}
+
 .error-text {
   color: #d33;
   font-size: 0.9rem;

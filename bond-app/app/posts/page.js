@@ -13,6 +13,10 @@
 // テーブルに応募の記録を1件作る。すでに応募済みの投稿には
 // ボタンの代わりに「応募済み」と表示する。
 //
+// 自分の投稿には「削除」ボタンも表示する。削除すると、その募集に
+// 届いた参加希望やチャットも一緒に消えるため、押したときに
+// 確認ダイアログでその点を知らせる。
+//
 // パート・ジャンル・エリアで一覧を絞り込む機能もここにある。
 // 投稿はいったん全件取得しておき、絞り込みはブラウザ側（この画面のJavaScript）
 // で行う。件数が少ないうちはこの方が仕組みがシンプルなため。
@@ -39,6 +43,8 @@ export default function PostsPage() {
   const [applyingPostId, setApplyingPostId] = useState(null);
   const [errorMessage, setErrorMessage] = useState("");
   const [toastMessage, setToastMessage] = useState("");
+  // 削除ボタンを押してから応答が返るまでのあいだ、二重で押せないようにする
+  const [deletingPostId, setDeletingPostId] = useState(null);
 
   // 絞り込み条件。パート・エリアは「未選択=すべて」、ジャンルは複数選択可。
   const [filterPart, setFilterPart] = useState("");
@@ -128,6 +134,38 @@ export default function PostsPage() {
 
     setAppliedPostIds((prev) => new Set(prev).add(postId));
     setToastMessage("参加希望を送りました");
+  }
+
+  // 「削除」ボタンを押したときの処理。
+  // 削除すると、この募集に届いた参加希望やチャットも一緒に消えるため
+  // （データベース側が連鎖して削除する設定になっている）、
+  // 実行前に必ず確認ダイアログを出す。
+  async function handleDelete(postId, postTitle) {
+    const isConfirmed = window.confirm(
+      `募集「${postTitle}」を削除します。\n\n` +
+        "この募集に届いた参加希望と、チャットのやり取りもすべて消えます。\n" +
+        "元に戻すことはできません。削除してよろしいですか？"
+    );
+    if (!isConfirmed) return;
+
+    setErrorMessage("");
+    setDeletingPostId(postId);
+
+    const { error } = await supabase
+      .from("recruit_posts")
+      .delete()
+      .eq("id", postId);
+
+    setDeletingPostId(null);
+
+    if (error) {
+      setErrorMessage(`削除に失敗しました: ${error.message}`);
+      return;
+    }
+
+    // 画面からもすぐ消す（再読み込みしなくてよいようにするため）
+    setPosts((prevPosts) => prevPosts.filter((post) => post.id !== postId));
+    setToastMessage("募集を削除しました");
   }
 
   // 自分の投稿のパート状態を変更したときの処理。
@@ -298,6 +336,17 @@ export default function PostsPage() {
                       </select>
                     </div>
                   ))}
+
+                  <div className="button-row">
+                    <button
+                      type="button"
+                      className="button button-danger"
+                      disabled={deletingPostId === post.id}
+                      onClick={() => handleDelete(post.id, post.title)}
+                    >
+                      {deletingPostId === post.id ? "削除中..." : "削除"}
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <>
