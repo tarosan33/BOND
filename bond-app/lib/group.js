@@ -11,6 +11,7 @@
 // 作成時刻を入れることで表している（この列が空なら、まだ作られていない）。
 
 import { supabase } from "@/lib/supabaseClient";
+import { getBlockedUserIds } from "@/lib/blocks";
 
 // ホストがグループチャットを作る（作成時刻を記録する）。
 export async function createGroupChat(postId) {
@@ -24,6 +25,10 @@ export async function createGroupChat(postId) {
 
 // その募集のグループチャットに参加できる人のID一覧を返す。
 // （ホスト1人 ＋ 承諾された応募者たち）
+//
+// ただし、ホストとブロックし合っている人は参加者から外す。
+// 承諾したあとにブロックした場合でも、同じ場所で話し続けることに
+// ならないようにするため。
 export async function getGroupMemberIds(postId, hostId) {
   const { data } = await supabase
     .from("applications")
@@ -31,8 +36,15 @@ export async function getGroupMemberIds(postId, hostId) {
     .eq("post_id", postId)
     .eq("status", "accepted");
 
-  const ids = new Set([hostId, ...(data ?? []).map((row) => row.applicant_id)]);
-  return [...ids];
+  const applicantIds = (data ?? []).map((row) => row.applicant_id);
+
+  // ホストとブロック関係にある人を調べて、参加者から取り除く
+  const blockedIds = await getBlockedUserIds(hostId);
+  const allowedApplicantIds = applicantIds.filter(
+    (id) => !blockedIds.includes(id),
+  );
+
+  return [...new Set([hostId, ...allowedApplicantIds])];
 }
 
 // その募集で「承諾済み」の参加希望が何件あるかを返す。

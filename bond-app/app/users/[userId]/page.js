@@ -13,6 +13,8 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/lib/supabaseClient";
 import { getRegionByPrefecture } from "@/lib/constants";
+import { blockUser, unblockUser, getMyBlockedUserIds } from "@/lib/blocks";
+import Toast from "@/app/components/Toast";
 
 export default function UserProfilePage() {
   const router = useRouter();
@@ -20,8 +22,13 @@ export default function UserProfilePage() {
 
   const [profile, setProfile] = useState(null);
   const [isMe, setIsMe] = useState(false);
+  const [currentUserId, setCurrentUserId] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
+  const [toastMessage, setToastMessage] = useState("");
+  // この相手を自分がブロックしているかどうか
+  const [isBlocked, setIsBlocked] = useState(false);
+  const [isBlocking, setIsBlocking] = useState(false);
 
   useEffect(() => {
     async function loadProfile() {
@@ -33,6 +40,11 @@ export default function UserProfilePage() {
       }
 
       setIsMe(user.id === userId);
+      setCurrentUserId(user.id);
+
+      // すでにブロックしている相手なら、解除ボタンを出すために調べておく
+      const blockedIds = await getMyBlockedUserIds(user.id);
+      setIsBlocked(blockedIds.includes(userId));
 
       const { data, error } = await supabase
         .from("profiles")
@@ -59,6 +71,46 @@ export default function UserProfilePage() {
     loadProfile();
   }, [userId, router]);
 
+  // 「ブロックする」を押したときの処理。
+  // 影響が大きい操作なので、何が起きるかを説明したうえで確認する。
+  async function handleBlock() {
+    const isConfirmed = window.confirm(
+      `${profile.display_name || "この人"} さんをブロックします。\n\n` +
+        "・お互いの募集が一覧に表示されなくなります\n" +
+        "・お互いに参加希望を送れなくなります\n" +
+        "・お互いにメッセージを送れなくなります\n\n" +
+        "ブロックしたことは相手に通知されません。\n" +
+        "あとから「ブロックした人」のページで解除できます。",
+    );
+    if (!isConfirmed) return;
+
+    setIsBlocking(true);
+    const error = await blockUser(currentUserId, userId);
+    setIsBlocking(false);
+
+    if (error) {
+      setErrorMessage(`ブロックに失敗しました: ${error.message}`);
+      return;
+    }
+
+    setIsBlocked(true);
+    setToastMessage("ブロックしました");
+  }
+
+  async function handleUnblock() {
+    setIsBlocking(true);
+    const error = await unblockUser(currentUserId, userId);
+    setIsBlocking(false);
+
+    if (error) {
+      setErrorMessage(`ブロックの解除に失敗しました: ${error.message}`);
+      return;
+    }
+
+    setIsBlocked(false);
+    setToastMessage("ブロックを解除しました");
+  }
+
   if (isLoading) {
     return (
       <div className="card">
@@ -79,7 +131,14 @@ export default function UserProfilePage() {
 
   return (
     <div className="card">
+      <Toast message={toastMessage} onDone={() => setToastMessage("")} />
       <h1>{profile.display_name || "名前未設定のユーザー"}</h1>
+
+      {isBlocked && (
+        <p className="alert-line">
+          この人をブロックしています。お互いの募集やメッセージは表示されません。
+        </p>
+      )}
 
       <dl className="profile-view">
         <dt>パート</dt>
@@ -112,11 +171,35 @@ export default function UserProfilePage() {
             プロフィールを編集する
           </Link>
         ) : (
-          <Link href="/posts" className="button button-secondary">
-            募集一覧に戻る
-          </Link>
+          <>
+            <Link href="/posts" className="button button-secondary">
+              募集一覧に戻る
+            </Link>
+            {/* 自分以外のプロフィールにだけ、ブロックの操作を出す */}
+            {isBlocked ? (
+              <button
+                type="button"
+                className="button button-secondary"
+                disabled={isBlocking}
+                onClick={handleUnblock}
+              >
+                {isBlocking ? "解除中..." : "ブロックを解除する"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="button button-danger"
+                disabled={isBlocking}
+                onClick={handleBlock}
+              >
+                {isBlocking ? "処理中..." : "この人をブロックする"}
+              </button>
+            )}
+          </>
         )}
       </div>
+
+      {errorMessage && <p className="error-text">{errorMessage}</p>}
     </div>
   );
 }

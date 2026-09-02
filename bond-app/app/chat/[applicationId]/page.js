@@ -18,6 +18,7 @@ import { useParams, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
 import { markApplicationAsRead } from "@/lib/chat";
 import Toast from "@/app/components/Toast";
+import { getBlockedUserIds } from "@/lib/blocks";
 
 export default function ChatPage() {
   const router = useRouter();
@@ -107,8 +108,22 @@ export default function ChatPage() {
 
       setPostTitle(post?.title ?? "");
 
-      // 相手（自分が応募者ならホスト、自分がホストなら応募者）の表示名を取得
+      // 相手（自分が応募者ならホスト、自分がホストなら応募者）
       const partnerId = isApplicant ? hostId : application.applicant_id;
+
+      // ブロック関係にある相手のチャットは開けない。
+      // どちらがブロックしたかは区別せず、同じ表示にする
+      // （「あなたがブロックされています」と伝わらないようにするため）。
+      const blockedIds = await getBlockedUserIds(user.id);
+      if (blockedIds.includes(partnerId)) {
+        setErrorMessage(
+          "ブロックしているため、この相手とはやり取りできません。（ブロックした人のページから解除できます）",
+        );
+        setAccessDenied(true);
+        setIsLoading(false);
+        return;
+      }
+
       const { data: partnerProfile } = await supabase
         .from("profiles")
         .select("display_name")

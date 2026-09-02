@@ -30,6 +30,7 @@ import {
   APPLICATION_STATUS_LABELS,
 } from "@/lib/applications";
 import Toast from "@/app/components/Toast";
+import { getBlockedUserIds } from "@/lib/blocks";
 
 // 一覧の並び順を決める関数。届いた分・送った分の両方でこれを使う。
 // ①返事がまだ（pending）のものを最優先で一番上に
@@ -73,6 +74,9 @@ export default function ApplicationsPage() {
         return;
       }
 
+      // ブロック関係にある相手とのやり取りは、この一覧に出さない
+      const blockedIds = await getBlockedUserIds(user.id);
+
       // ----- 自分が送った参加希望 -----
       const { data: sentRows, error: sentError } = await supabase
         .from("applications")
@@ -104,9 +108,14 @@ export default function ApplicationsPage() {
             .in("id", hostIds)
         : { data: [] };
 
-      const postById = new Map((sentPosts ?? []).map((post) => [post.id, post]));
+      const postById = new Map(
+        (sentPosts ?? []).map((post) => [post.id, post]),
+      );
       const hostNameById = new Map(
-        (hostProfiles ?? []).map((profile) => [profile.id, profile.display_name])
+        (hostProfiles ?? []).map((profile) => [
+          profile.id,
+          profile.display_name,
+        ]),
       );
 
       // ----- 自分の募集に届いた参加希望 -----
@@ -137,16 +146,16 @@ export default function ApplicationsPage() {
         : { data: [] };
 
       const myPostTitleById = new Map(
-        (myPosts ?? []).map((post) => [post.id, post.title])
+        (myPosts ?? []).map((post) => [post.id, post.title]),
       );
       const applicantNameById = new Map(
         (applicantProfiles ?? []).map((profile) => [
           profile.id,
           profile.display_name,
-        ])
+        ]),
       );
       const applicantPartById = new Map(
-        (applicantProfiles ?? []).map((profile) => [profile.id, profile.part])
+        (applicantProfiles ?? []).map((profile) => [profile.id, profile.part]),
       );
 
       // ----- 未読チャットの判定 -----
@@ -154,7 +163,10 @@ export default function ApplicationsPage() {
         ...sentRows.map((row) => row.id),
         ...(receivedRows ?? []).map((row) => row.id),
       ];
-      const unreadIds = await getUnreadApplicationIds(user.id, allApplicationIds);
+      const unreadIds = await getUnreadApplicationIds(
+        user.id,
+        allApplicationIds,
+      );
 
       // 並び替えに使う「最後にメッセージがあった時刻」をまとめて取得する
       const lastMessageTimes = await getLastMessageTimes(allApplicationIds);
@@ -165,6 +177,10 @@ export default function ApplicationsPage() {
       // （そうしないと、この後で作る isNew の判定基準がずれてしまう）。
       const lastReadAt = await getApplicationsLastReadAt(user.id);
       await markApplicationsPageAsRead(user.id);
+
+      // 相手がブロック関係にある行を取り除いてから画面に渡す
+      const isBlockedPartner = (partnerId) =>
+        partnerId && blockedIds.includes(partnerId);
 
       setSentApplications(
         sortPendingFirst(
@@ -185,27 +201,30 @@ export default function ApplicationsPage() {
               status: row.status ?? "pending",
               lastMessageAt: lastMessageTimes.get(row.id) ?? null,
             };
-          })
-        )
+          }),
+        ).filter((application) => !isBlockedPartner(application.hostId)),
       );
 
       setReceivedApplications(
         sortPendingFirst(
-          (receivedRows ?? []).map((row) => ({
-            id: row.id,
-            createdAt: row.created_at,
-            postTitle: myPostTitleById.get(row.post_id) ?? "(削除された募集)",
-            applicantName:
-              applicantNameById.get(row.applicant_id) || "名前未設定のユーザー",
-            applicantId: row.applicant_id,
-            applicantPart: applicantPartById.get(row.applicant_id) ?? "",
-            postId: row.post_id,
-            unread: unreadIds.has(row.id),
-            isNew: !lastReadAt || row.created_at > lastReadAt,
-            status: row.status ?? "pending",
-            lastMessageAt: lastMessageTimes.get(row.id) ?? null,
-          }))
-        )
+          (receivedRows ?? [])
+            .filter((row) => !isBlockedPartner(row.applicant_id))
+            .map((row) => ({
+              id: row.id,
+              createdAt: row.created_at,
+              postTitle: myPostTitleById.get(row.post_id) ?? "(削除された募集)",
+              applicantName:
+                applicantNameById.get(row.applicant_id) ||
+                "名前未設定のユーザー",
+              applicantId: row.applicant_id,
+              applicantPart: applicantPartById.get(row.applicant_id) ?? "",
+              postId: row.post_id,
+              unread: unreadIds.has(row.id),
+              isNew: !lastReadAt || row.created_at > lastReadAt,
+              status: row.status ?? "pending",
+              lastMessageAt: lastMessageTimes.get(row.id) ?? null,
+            })),
+        ),
       );
 
       setIsLoading(false);
@@ -235,7 +254,7 @@ export default function ApplicationsPage() {
         `${applicantName} さんの参加希望をお断りします。\n\n` +
           "お断りすると、お互いに新しいメッセージを送れなくなります。\n" +
           "（これまでの会話履歴は残り、読み返すことはできます）\n" +
-          "元に戻すことはできません。よろしいですか？"
+          "元に戻すことはできません。よろしいですか？",
       );
       if (!isConfirmed) return;
     }
@@ -259,9 +278,9 @@ export default function ApplicationsPage() {
         prev.map((application) =>
           application.id === applicationId
             ? { ...application, status }
-            : application
-        )
-      )
+            : application,
+        ),
+      ),
     );
 
     if (status !== "accepted") {
@@ -275,7 +294,7 @@ export default function ApplicationsPage() {
     setToastMessage(
       filledCount > 0
         ? `参加希望を承諾し、${applicantPart}を決定済みにしました`
-        : "参加希望を承諾しました"
+        : "参加希望を承諾しました",
     );
   }
 
@@ -295,10 +314,10 @@ export default function ApplicationsPage() {
 
   // 上部に出すサマリー（何件対応が必要かを最初に伝える）
   const pendingReceivedCount = receivedApplications.filter(
-    (application) => application.status === "pending"
+    (application) => application.status === "pending",
   ).length;
   const unreadCount = allApplications.filter(
-    (application) => application.unread
+    (application) => application.unread,
   ).length;
 
   if (isLoading) {
@@ -437,7 +456,7 @@ export default function ApplicationsPage() {
                           handleRespond(
                             application.id,
                             "rejected",
-                            application.applicantName
+                            application.applicantName,
                           )
                         }
                       >

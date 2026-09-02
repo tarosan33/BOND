@@ -14,6 +14,7 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/lib/supabaseClient";
 import { getGroupMemberIds } from "@/lib/group";
+import { getBlockedUserIds } from "@/lib/blocks";
 import Toast from "@/app/components/Toast";
 
 export default function GroupChatPage() {
@@ -33,6 +34,8 @@ export default function GroupChatPage() {
   const [toastMessage, setToastMessage] = useState("");
   // 参加者でない・グループがまだ作られていない場合に true にする
   const [accessDenied, setAccessDenied] = useState(false);
+  // 参加者が自分ひとりだけの場合に true にする
+  const [isAlone, setIsAlone] = useState(false);
 
   const bottomRef = useRef(null);
 
@@ -83,14 +86,25 @@ export default function GroupChatPage() {
         return;
       }
 
-      // 参加できる人（ホスト＋承諾された応募者）を調べ、自分が含まれるか確認する
+      // 参加できる人（ホスト＋承諾された応募者。ブロック相手は除く）を調べ、
+      // 自分が含まれるか確認する
       const memberIds = await getGroupMemberIds(postId, post.user_id);
       if (!memberIds.includes(user.id)) {
-        setErrorMessage("このグループチャットに参加する権限がありません。");
+        // ブロックが理由の場合は、その旨が分かるようにする
+        const blockedIds = await getBlockedUserIds(user.id);
+        setErrorMessage(
+          blockedIds.includes(post.user_id)
+            ? "ブロックしているため、このグループチャットには参加できません。（ブロックした人のページから解除できます）"
+            : "このグループチャットに参加する権限がありません。",
+        );
         setAccessDenied(true);
         setIsLoading(false);
         return;
       }
+
+      // 参加者が自分ひとりだけ（＝相手が全員ブロック中、または承諾者がいない）
+      // の場合は、送っても誰にも届かないので送信欄を出さない
+      setIsAlone(memberIds.length <= 1);
 
       const { data: profiles } = await supabase
         .from("profiles")
@@ -208,17 +222,25 @@ export default function GroupChatPage() {
         <div ref={bottomRef} />
       </div>
 
-      <form className="chat-input-row" onSubmit={handleSend}>
-        <input
-          type="text"
-          value={newMessage}
-          onChange={(e) => setNewMessage(e.target.value)}
-          placeholder="メッセージを入力"
-        />
-        <button type="submit" className="button" disabled={isSending}>
-          {isSending ? "送信中..." : "送信"}
-        </button>
-      </form>
+      {isAlone ? (
+        <p className="alert-line">
+          このグループには、まだあなた以外の参加者がいません。
+          （ブロック中の人は参加者に含まれません）
+          参加希望を承諾すると、その人がここに加わります。
+        </p>
+      ) : (
+        <form className="chat-input-row" onSubmit={handleSend}>
+          <input
+            type="text"
+            value={newMessage}
+            onChange={(e) => setNewMessage(e.target.value)}
+            placeholder="メッセージを入力"
+          />
+          <button type="submit" className="button" disabled={isSending}>
+            {isSending ? "送信中..." : "送信"}
+          </button>
+        </form>
+      )}
     </div>
   );
 }

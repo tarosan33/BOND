@@ -167,6 +167,7 @@ export default function NavBar() {
               参加希望
               {totalCount > 0 && <span className="nav-badge">{totalCount}</span>}
             </Link>
+            <Link href="/blocks">ブロック</Link>
             <button onClick={handleLogout}>ログアウト</button>
           </>
         ) : (

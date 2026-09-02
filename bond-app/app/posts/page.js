@@ -37,6 +37,7 @@ import GenreCheckboxes from "@/app/components/GenreCheckboxes";
 import Toast from "@/app/components/Toast";
 import { getPostsLastReadAt, markPostsPageAsRead } from "@/lib/posts";
 import { createGroupChat } from "@/lib/group";
+import { getBlockedUserIds } from "@/lib/blocks";
 
 // 募集しているパートが「すべて決定済み」になったら、その募集は終了とみなす。
 // 応募しても入れるパートが残っていないため、一覧では下部に送り、
@@ -117,6 +118,9 @@ export default function PostsPage() {
 
       setMyPart(myProfile?.part ?? "");
 
+      // ブロックしている相手・自分をブロックしている相手の投稿は一覧に出さない
+      const blockedIds = await getBlockedUserIds(user.id);
+
       // 投稿本体と、それに紐づくパートの募集状況を一緒に取得する
       const { data: postRows, error: postsError } = await supabase
         .from("recruit_posts")
@@ -131,15 +135,20 @@ export default function PostsPage() {
         return;
       }
 
+      // ブロック関係にある相手の投稿を、ここで取り除く
+      const visiblePosts = postRows.filter(
+        (post) => !blockedIds.includes(post.user_id),
+      );
+
       // 投稿が1件もないときは、投稿者名を引く必要がないのでここで終わる
-      if (postRows.length === 0) {
+      if (visiblePosts.length === 0) {
         setPosts([]);
         setIsLoading(false);
         return;
       }
 
       // 投稿者の表示名を出すため、投稿者のIDをまとめて profiles から引く
-      const userIds = [...new Set(postRows.map((post) => post.user_id))];
+      const userIds = [...new Set(visiblePosts.map((post) => post.user_id))];
       const { data: profileRows } = await supabase
         .from("profiles")
         .select("id, display_name")
@@ -159,27 +168,30 @@ export default function PostsPage() {
 
       // 自分の投稿について、「承諾済み」の応募者が何人いるかを数える。
       // 1人以上いれば「グループチャットを作る」ボタンを出す。
-      const myPostIds = postRows
+      const myPostIds = visiblePosts
         .filter((post) => post.user_id === user.id)
         .map((post) => post.id);
 
       const { data: acceptedRows } = myPostIds.length
         ? await supabase
             .from("applications")
-            .select("post_id")
+            .select("post_id, applicant_id")
             .in("post_id", myPostIds)
             .eq("status", "accepted")
         : { data: [] };
 
+      // ブロック中の人はグループに入れないので、人数に数えない。
+      // （数えてしまうと、自分ひとりだけのグループを作れてしまう）
       const acceptedCountByPostId = new Map();
       for (const row of acceptedRows ?? []) {
+        if (blockedIds.includes(row.applicant_id)) continue;
         acceptedCountByPostId.set(
           row.post_id,
           (acceptedCountByPostId.get(row.post_id) ?? 0) + 1,
         );
       }
 
-      const merged = postRows.map((post) => ({
+      const merged = visiblePosts.map((post) => ({
         ...post,
         hostName: displayNameById.get(post.user_id) || "名前未設定のユーザー",
         isNew:

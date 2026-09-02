@@ -1236,6 +1236,220 @@ create index if not exists group_messages_post_id_created_at_idx
 
 ---
 
+## 9.17 ブロック機能
+
+嫌な相手との関わりを断てるようにしました。
+
+- 相手のプロフィール（`/users/[ユーザーID]`）に
+  **「この人をブロックする」ボタン**が出る
+- ブロックすると、**お互いに**次の状態になる
+  - 相手の募集が一覧に表示されない／自分の募集も相手に表示されない
+  - 参加希望を送れない
+  - 1対1チャットが開けない（`/applications` からも消える）
+  - **グループチャットにも入れない**（ホストとブロックし合っている人は
+    参加者から外れる。承諾したあとにブロックした場合も同じ）
+  - 承諾した人が全員ブロック中になると、`/posts` の
+    「グループチャットを作る」ボタンも出なくなる（人数に数えないため）
+  - すでに作ったグループで参加者が自分ひとりになった場合は、
+    送信欄の代わりに案内が出る（誰にも届かないメッセージを
+    打てないようにするため）
+- ブロックしたことは**相手に通知されない**
+- ナビゲーションバーの**「ブロック」**（`/blocks`）で一覧確認と解除ができる
+
+> **なぜ効果を双方向にするのか**
+> ブロックは「自分が相手をブロックした」という片方向の記録ですが、
+> 効果は双方向にしています。「ブロックしたのに相手からは見えている」状態だと、
+> 安全のための機能として意味がないためです。
+
+### 9.17.1 Supabaseにテーブルを追加する
+
+**SupabaseのSQL Editor** で以下を実行してください。
+
+```sql
+-- ===== 9.17: ブロック =====
+create table blocks (
+  blocker_id uuid not null references auth.users (id) on delete cascade,
+  blocked_id uuid not null references auth.users (id) on delete cascade,
+  created_at timestamptz default now(),
+  -- 同じ相手を二重にブロックできないようにする
+  primary key (blocker_id, blocked_id)
+);
+
+alter table blocks enable row level security;
+
+-- 自分に関係するブロックだけ読める。
+-- 「自分がブロックした分」に加えて「自分をブロックした分」も読めるようにしないと、
+-- 相手の募集を非表示にする判定ができない。
+create policy "blocks are viewable by related users"
+  on blocks for select
+  to authenticated
+  using (auth.uid() = blocker_id or auth.uid() = blocked_id);
+
+-- ブロックできるのは自分としてだけ
+create policy "blocks are insertable by blocker"
+  on blocks for insert
+  to authenticated
+  with check (auth.uid() = blocker_id);
+
+-- 解除できるのは、自分がブロックしたものだけ
+create policy "blocks are deletable by blocker"
+  on blocks for delete
+  to authenticated
+  using (auth.uid() = blocker_id);
+
+create index if not exists blocks_blocked_id_idx on blocks (blocked_id);
+```
+
+続けて、**ブロック相手には参加希望もメッセージも送れない**ようにする設定を
+実行してください。画面側でも防いでいますが、データベース側でも二重に守ります。
+
+```sql
+-- ===== 9.17: ブロック相手には参加希望を送れないようにする =====
+drop policy if exists "applications are insertable by applicant" on applications;
+
+create policy "applications are insertable by applicant"
+  on applications for insert
+  to authenticated
+  with check (
+    auth.uid() = applicant_id
+    and not exists (
+      select 1
+      from recruit_posts
+      join blocks on (
+        (blocks.blocker_id = auth.uid() and blocks.blocked_id = recruit_posts.user_id)
+        or
+        (blocks.blocker_id = recruit_posts.user_id and blocks.blocked_id = auth.uid())
+      )
+      where recruit_posts.id = applications.post_id
+    )
+  );
+
+-- ===== 9.17: ブロック相手にはメッセージを送れないようにする =====
+drop policy if exists "messages are insertable by chat participants" on messages;
+
+create policy "messages are insertable by chat participants"
+  on messages for insert
+  to authenticated
+  with check (
+    auth.uid() = sender_id
+    and exists (
+      select 1
+      from applications
+      join recruit_posts on recruit_posts.id = applications.post_id
+      where applications.id = messages.application_id
+        and applications.status <> 'rejected'
+        and (
+          applications.applicant_id = auth.uid()
+          or recruit_posts.user_id = auth.uid()
+        )
+        -- 当事者2人のあいだにブロックがあれば送れない
+        and not exists (
+          select 1 from blocks
+          where (
+            blocks.blocker_id = applications.applicant_id
+            and blocks.blocked_id = recruit_posts.user_id
+          ) or (
+            blocks.blocker_id = recruit_posts.user_id
+            and blocks.blocked_id = applications.applicant_id
+          )
+        )
+    )
+  );
+
+-- ===== 9.17: グループチャットもブロックの対象にする =====
+-- ホストとブロックし合っている人は、グループチャットを読むことも
+-- 書くこともできないようにする。
+drop policy if exists "group_messages are viewable by group members"
+  on group_messages;
+
+create policy "group_messages are viewable by group members"
+  on group_messages for select
+  to authenticated
+  using (
+    (
+      exists (
+        select 1 from recruit_posts
+        where recruit_posts.id = group_messages.post_id
+        and recruit_posts.user_id = auth.uid()
+      )
+      or exists (
+        select 1 from applications
+        where applications.post_id = group_messages.post_id
+        and applications.applicant_id = auth.uid()
+        and applications.status = 'accepted'
+      )
+    )
+    and not exists (
+      select 1
+      from recruit_posts
+      join blocks on (
+        (blocks.blocker_id = auth.uid() and blocks.blocked_id = recruit_posts.user_id)
+        or
+        (blocks.blocker_id = recruit_posts.user_id and blocks.blocked_id = auth.uid())
+      )
+      where recruit_posts.id = group_messages.post_id
+    )
+  );
+
+drop policy if exists "group_messages are insertable by group members"
+  on group_messages;
+
+create policy "group_messages are insertable by group members"
+  on group_messages for insert
+  to authenticated
+  with check (
+    auth.uid() = sender_id
+    and (
+      exists (
+        select 1 from recruit_posts
+        where recruit_posts.id = group_messages.post_id
+        and recruit_posts.user_id = auth.uid()
+      )
+      or exists (
+        select 1 from applications
+        where applications.post_id = group_messages.post_id
+        and applications.applicant_id = auth.uid()
+        and applications.status = 'accepted'
+      )
+    )
+    and not exists (
+      select 1
+      from recruit_posts
+      join blocks on (
+        (blocks.blocker_id = auth.uid() and blocks.blocked_id = recruit_posts.user_id)
+        or
+        (blocks.blocker_id = recruit_posts.user_id and blocks.blocked_id = auth.uid())
+      )
+      where recruit_posts.id = group_messages.post_id
+    )
+  );
+```
+
+### 9.17.2 動作確認の手順
+
+1. アカウントAとBで、それぞれ募集を投稿しておく。
+2. アカウントAで `/posts` を開き、アカウントBの投稿から
+   **「投稿者のプロフィール」**を開く。
+3. **「この人をブロックする」**を押す。何が起きるかの確認ダイアログが
+   出ることを確認し、OKする。
+4. `/posts` に戻る。**アカウントBの募集が消えている**ことを確認する。
+5. アカウントBで `/posts` を開く。**アカウントAの募集も消えている**ことを
+   確認する（効果が双方向であること）。
+6. 両方のアカウントで `/applications` を開く。
+   **相手とのやり取りが一覧から消えている**ことを確認する。
+7. ブロックする前のチャットのURL（`/chat/参加希望のID`）を直接開く。
+   「ブロックしているため、この相手とはやり取りできません。」と
+   表示され、メッセージが見えないことを確認する。
+   - グループチャットのURL（`/groups/募集のID`）でも、同じように
+     入れないことを確認する。
+8. アカウントAでナビゲーションバーの**「ブロック」**を開く。
+   アカウントBが一覧に出ていることを確認する。
+9. 「ブロックを解除する」を押す。確認ダイアログのあと、一覧から消える。
+10. `/posts` と `/applications` に戻り、**アカウントBの募集とやり取りが
+    再び表示される**ことを確認する。
+
+---
+
 ## 10. 開発中だけの設定（本番公開前に必ず戻すこと）
 
 動作確認をやりやすくするために、本来の設定から変えている箇所があります。
