@@ -3,14 +3,18 @@
 // このファイルの役割:
 // メンバー募集の投稿フォーム（"/posts/new"）。
 // タイトル・ジャンル・エリア・説明・参考YouTube URLに加えて、
-// 募集したいパートを複数選び、それぞれ「募集中／決定済み」の状態を設定する。
+// 募集したいパートを複数選び、それぞれ「人数」と「募集中／決定済み」を設定する。
 // 保存すると recruit_posts に投稿を1件、recruit_post_parts に
-// 選んだパートの数だけ状態の行を作る。
+// 「選んだパート × 人数」の数だけ状態の行を作る。
+//
+// 例: ギターを2人募集 → ギターの行を2つ作る。
+// こうしておくと、1人決まった時点で1行だけ「決定済み」にでき、
+// 「ギター: 残り1人」という状態を表せる。
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
-import { PART_OPTIONS } from "@/lib/constants";
+import { PART_OPTIONS, MAX_PART_COUNT } from "@/lib/constants";
 import { getYoutubeEmbedUrl } from "@/lib/youtube";
 import AreaSelect from "@/app/components/AreaSelect";
 import GenreCheckboxes from "@/app/components/GenreCheckboxes";
@@ -23,7 +27,8 @@ export default function NewPostPage() {
   const [area, setArea] = useState("");
   const [description, setDescription] = useState("");
   const [youtubeUrl, setYoutubeUrl] = useState("");
-  // 選んだパートだけをキーに持つ { パート名: "open" | "filled" }
+  // 選んだパートだけをキーに持つ
+  // { パート名: { count: 募集人数, status: "open" | "filled" } }
   const [selectedParts, setSelectedParts] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
@@ -36,14 +41,25 @@ export default function NewPostPage() {
       if (part in next) {
         delete next[part];
       } else {
-        next[part] = "open"; // 追加したときは「募集中」から始める
+        // 追加したときは「1人・募集中」から始める
+        next[part] = { count: 1, status: "open" };
       }
       return next;
     });
   }
 
   function changePartStatus(part, status) {
-    setSelectedParts((prev) => ({ ...prev, [part]: status }));
+    setSelectedParts((prev) => ({
+      ...prev,
+      [part]: { ...prev[part], status },
+    }));
+  }
+
+  function changePartCount(part, count) {
+    setSelectedParts((prev) => ({
+      ...prev,
+      [part]: { ...prev[part], count: Number(count) },
+    }));
   }
 
   async function handleSubmit(event) {
@@ -87,12 +103,15 @@ export default function NewPostPage() {
       return;
     }
 
-    // 選んだパートの数だけ、状態の行をまとめて作成する
-    const partRows = partEntries.map(([part, status]) => ({
-      post_id: post.id,
-      part,
-      status,
-    }));
+    // 「パート × 人数」の数だけ、状態の行をまとめて作成する。
+    // ギターを2人募集なら、ギターの行を2つ作る。
+    const partRows = partEntries.flatMap(([part, { count, status }]) =>
+      Array.from({ length: count }, () => ({
+        post_id: post.id,
+        part,
+        status,
+      })),
+    );
 
     const { error: partsError } = await supabase
       .from("recruit_post_parts")
@@ -165,7 +184,7 @@ export default function NewPostPage() {
         )}
 
         <fieldset className="part-selector">
-          <legend>募集するパートと状態</legend>
+          <legend>募集するパート・人数・状態</legend>
           {PART_OPTIONS.map((part) => (
             <div key={part} className="part-row">
               <label className="part-checkbox">
@@ -177,13 +196,28 @@ export default function NewPostPage() {
                 {part}
               </label>
               {part in selectedParts && (
-                <select
-                  value={selectedParts[part]}
-                  onChange={(e) => changePartStatus(part, e.target.value)}
-                >
-                  <option value="open">募集中</option>
-                  <option value="filled">決定済み</option>
-                </select>
+                <>
+                  {/* 同じパートを複数人募集できる（例: ギター2人） */}
+                  <select
+                    value={selectedParts[part].count}
+                    onChange={(e) => changePartCount(part, e.target.value)}
+                  >
+                    {Array.from({ length: MAX_PART_COUNT }, (_, i) => i + 1).map(
+                      (count) => (
+                        <option key={count} value={count}>
+                          {count}人
+                        </option>
+                      ),
+                    )}
+                  </select>
+                  <select
+                    value={selectedParts[part].status}
+                    onChange={(e) => changePartStatus(part, e.target.value)}
+                  >
+                    <option value="open">募集中</option>
+                    <option value="filled">決定済み</option>
+                  </select>
+                </>
               )}
             </div>
           ))}

@@ -21,6 +21,7 @@ import {
   getApplicationsLastReadAt,
   getNewApplicationCount,
   getMySentApplicationStatuses,
+  getLatestNewApplication,
 } from "@/lib/applications";
 import Toast from "@/app/components/Toast";
 
@@ -93,7 +94,14 @@ export default function NavBar() {
           previousNewApplicationCountRef.current !== null &&
           newCount > previousNewApplicationCountRef.current
         ) {
-          message = "新しい参加希望が届きました";
+          // 「誰から・どの募集に」届いたのかまで出す。
+          // 件数だけだと、何が起きたのか分からないため。
+          const latest = await getLatestNewApplication(user.id, lastReadAt);
+          message = latest
+            ? `${latest.applicantName}さん${
+                latest.applicantPart ? `（${latest.applicantPart}）` : ""
+              }から「${latest.postTitle}」に参加希望が届きました`
+            : "新しい参加希望が届きました";
         }
 
         // 自分が送った参加希望が「返事待ち」から変わっていたら、その結果を伝える
@@ -140,7 +148,12 @@ export default function NavBar() {
 
   return (
     <nav className="navbar">
-      <Toast message={toastMessage} onDone={() => setToastMessage("")} />
+      {/* 通知を押すと、確認すべき参加希望のページへ移動できる */}
+      <Toast
+        message={toastMessage}
+        onDone={() => setToastMessage("")}
+        href="/applications"
+      />
       <Link href="/" className="navbar-brand">
         BOND
       </Link>
@@ -151,7 +164,8 @@ export default function NavBar() {
             <Link href="/profile">プロフィール</Link>
             <Link href="/posts">募集一覧</Link>
             <Link href="/applications">
-              参加希望{totalCount > 0 && ` (${totalCount})`}
+              参加希望
+              {totalCount > 0 && <span className="nav-badge">{totalCount}</span>}
             </Link>
             <button onClick={handleLogout}>ログアウト</button>
           </>

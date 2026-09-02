@@ -25,6 +25,8 @@ export default function ProfilePage() {
   const [area, setArea] = useState("");
   const [bio, setBio] = useState("");
   const [favoriteBands, setFavoriteBands] = useState("");
+  // 読み込んだ直後の内容。今の入力と見比べて「未保存の変更があるか」を判定する
+  const [savedValues, setSavedValues] = useState(null);
 
   useEffect(() => {
     async function loadProfile() {
@@ -44,20 +46,81 @@ export default function ProfilePage() {
         .eq("id", user.id)
         .maybeSingle();
 
-      if (profile) {
-        setDisplayName(profile.display_name ?? "");
-        setPart(profile.part ?? PART_OPTIONS[0]);
-        setGenres(profile.genres ?? []);
-        setArea(profile.area ?? "");
-        setBio(profile.bio ?? "");
-        setFavoriteBands(profile.favorite_bands ?? "");
-      }
+      const loaded = {
+        displayName: profile?.display_name ?? "",
+        part: profile?.part ?? PART_OPTIONS[0],
+        genres: profile?.genres ?? [],
+        area: profile?.area ?? "",
+        bio: profile?.bio ?? "",
+        favoriteBands: profile?.favorite_bands ?? "",
+      };
+
+      setDisplayName(loaded.displayName);
+      setPart(loaded.part);
+      setGenres(loaded.genres);
+      setArea(loaded.area);
+      setBio(loaded.bio);
+      setFavoriteBands(loaded.favoriteBands);
+      setSavedValues(loaded);
 
       setIsLoading(false);
     }
 
     loadProfile();
   }, [router]);
+
+  // 保存した内容と今の入力を見比べて、未保存の変更があるかを判定する。
+  // 配列（ジャンル）は中身で比べる必要があるので、文字列にしてから比較する。
+  const hasUnsavedChanges =
+    savedValues !== null &&
+    (displayName !== savedValues.displayName ||
+      part !== savedValues.part ||
+      genres.join(",") !== savedValues.genres.join(",") ||
+      area !== savedValues.area ||
+      bio !== savedValues.bio ||
+      favoriteBands !== savedValues.favoriteBands);
+
+  // 未保存のままタブを閉じる・再読み込みしようとしたら、ブラウザに確認させる。
+  // （表示される文言はブラウザが決めるため、こちらでは指定できない）
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+
+    function handleBeforeUnload(event) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [hasUnsavedChanges]);
+
+  // アプリ内の別画面へ移動しようとしたときの確認。
+  // ナビゲーションバーのリンクなどを押した瞬間に呼ばれる。
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+
+    function handleClickCapture(event) {
+      const link = event.target.closest("a");
+      if (!link) return;
+
+      // 同じページ内へのリンクは確認しない
+      const href = link.getAttribute("href");
+      if (!href || href.startsWith("#")) return;
+
+      const isConfirmed = window.confirm(
+        "プロフィールの変更を保存していません。\n" +
+          "このまま移動すると、入力した内容は失われます。よろしいですか？",
+      );
+      if (!isConfirmed) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }
+
+    document.addEventListener("click", handleClickCapture, true);
+    return () =>
+      document.removeEventListener("click", handleClickCapture, true);
+  }, [hasUnsavedChanges]);
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -92,6 +155,8 @@ export default function ProfilePage() {
       return;
     }
 
+    // 保存できたので、「未保存の変更あり」の判定基準を今の内容に更新する
+    setSavedValues({ displayName, part, genres, area, bio, favoriteBands });
     setStatusMessage("保存しました。");
   }
 
@@ -106,6 +171,27 @@ export default function ProfilePage() {
   return (
     <div className="card">
       <h1>プロフィール</h1>
+
+      {/* 保存する前に、公開範囲と、登録内容が何に使われるかを知らせる */}
+      <div className="notice">
+        <p className="notice-title">保存する前に確認してください</p>
+        <ul>
+          <li>
+            ここに書いた内容は、<strong>ログインしている全員に公開されます</strong>。
+            本名・電話番号・住所・SNSのIDなどは書かないでください
+            （連絡先の交換は、相手とやり取りしてからにしましょう）。
+          </li>
+          <li>
+            <strong>パート</strong>は、募集一覧の「自分のパートを募集している投稿だけ」の
+            絞り込みに使われます。
+          </li>
+          <li>
+            <strong>表示名とパートを登録していないと</strong>、募集や応募のときに
+            相手にあなたのことが伝わらず、バンドが組みにくくなります。
+          </li>
+        </ul>
+      </div>
+
       <form onSubmit={handleSubmit} className="form">
         <label>
           表示名

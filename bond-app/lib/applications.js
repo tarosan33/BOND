@@ -29,6 +29,82 @@ export async function respondToApplication(applicationId, status) {
   return error;
 }
 
+// 参加希望を承諾したときに、その人のパートの枠を1つだけ「決定済み」にする。
+// 例: ギターを2人募集していて1人を承諾したら、2枠のうち1枠だけが決定済みになる。
+//
+// 「募集中の行を1つ選んでから、そのIDだけを更新する」という2段階にしている。
+// 条件（パート名と状態）でまとめて更新すると、募集中の枠が
+// すべて決定済みになってしまうため。
+//
+// 更新した件数（0か1）を返すので、呼び出し側で結果が分かる。
+export async function markPartFilled(postId, part) {
+  if (!part) return 0;
+
+  // まず「募集中」の枠を1つだけ探す
+  const { data: openRows } = await supabase
+    .from("recruit_post_parts")
+    .select("id")
+    .eq("post_id", postId)
+    .eq("part", part)
+    .eq("status", "open")
+    .limit(1);
+
+  // その人のパートを募集していない、またはすでに全枠が埋まっている
+  if (!openRows || openRows.length === 0) return 0;
+
+  const { data } = await supabase
+    .from("recruit_post_parts")
+    .update({ status: "filled" })
+    .eq("id", openRows[0].id)
+    .select("id");
+
+  return (data ?? []).length;
+}
+
+// 自分の募集に届いた「いちばん新しい参加希望」の内容を返す。
+// 通知に「誰から・どの募集に」届いたのかを出すために使う。
+// 対象がなければ null を返す。
+export async function getLatestNewApplication(userId, lastReadAt) {
+  const { data: myPosts } = await supabase
+    .from("recruit_posts")
+    .select("id, title")
+    .eq("user_id", userId);
+
+  const myPostIds = (myPosts ?? []).map((post) => post.id);
+  if (myPostIds.length === 0) return null;
+
+  let query = supabase
+    .from("applications")
+    .select("id, post_id, applicant_id, created_at")
+    .in("post_id", myPostIds)
+    .order("created_at", { ascending: false })
+    .limit(1);
+
+  if (lastReadAt) {
+    query = query.gt("created_at", lastReadAt);
+  }
+
+  const { data: rows } = await query;
+  if (!rows || rows.length === 0) return null;
+
+  const application = rows[0];
+
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("display_name, part")
+    .eq("id", application.applicant_id)
+    .maybeSingle();
+
+  const postTitle =
+    (myPosts ?? []).find((post) => post.id === application.post_id)?.title ?? "";
+
+  return {
+    applicantName: profile?.display_name || "名前未設定のユーザー",
+    applicantPart: profile?.part ?? "",
+    postTitle,
+  };
+}
+
 // 自分が送った参加希望の「今の状態」を { 参加希望ID: 状態 } の形で返す。
 // ナビゲーションバーがこれを数秒おきに取得し、前回と見比べて
 // 「返事が来た」ことに気づくために使う。

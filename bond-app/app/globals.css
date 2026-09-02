@@ -286,6 +286,154 @@ body {
   word-break: break-word;
 }
 
+/* ナビゲーションバーの件数バッジ（例: 参加希望 ③）。
+   件数が0のときは表示されないので、出ていれば必ず対応が必要 */
+.nav-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.4rem;
+  height: 1.4rem;
+  margin-left: 0.35rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  background: #d93636;
+  color: white;
+  font-size: 0.78rem;
+  font-weight: bold;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+/* 「未読」「新着」など、気づいてほしいバッジ。
+   パートの状態バッジ（緑・グレー）と混ざらないよう、赤系で分けている */
+.badge-alert {
+  background: #ffe6e6;
+  color: #c62828;
+  border: 1px solid #f0b4b4;
+  font-weight: bold;
+}
+
+/* 参加希望一覧の上部に出す集計（全○件／返事待ち○件／未読○件） */
+.summary-line {
+  margin: 0 0 1rem;
+  padding-bottom: 0.7rem;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 0.9rem;
+  color: #555;
+}
+
+/* 参加希望カードの見出し行（ラベル＋募集タイトル） */
+.application-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.4rem;
+}
+
+.application-title {
+  font-weight: bold;
+}
+
+/* [届いた] [送った] のラベル。1つのリストでも立場が分かるようにする */
+.kind-tag {
+  flex-shrink: 0;
+  padding: 0.15rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: bold;
+  white-space: nowrap;
+}
+
+.kind-received {
+  background: var(--color-primary);
+  color: white;
+}
+
+.kind-sent {
+  background: #e8e8f0;
+  color: #444;
+}
+
+/* まだ返事をしていない参加希望のカード */
+.post-card-pending {
+  border-left: 4px solid #d93636;
+  background: #fffafa;
+}
+
+.alert-line {
+  margin: 0 0 0.5rem;
+  color: #c62828;
+  font-size: 0.85rem;
+  font-weight: bold;
+}
+
+/* 保存前の注意書きなど、読んでほしい案内のまとまり */
+.notice {
+  background: #fff8e6;
+  border: 1px solid #e6d9b0;
+  border-radius: 6px;
+  padding: 0.9rem 1.1rem;
+  margin-bottom: 1.5rem;
+  font-size: 0.88rem;
+  line-height: 1.7;
+}
+
+.notice-title {
+  margin: 0 0 0.5rem;
+  font-weight: bold;
+}
+
+.notice ul {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+.notice li {
+  margin-bottom: 0.4rem;
+}
+
+.notice li:last-child {
+  margin-bottom: 0;
+}
+
+/* 募集終了（全パート決定済み）の投稿は、目立たせず下部に置く */
+.post-card-closed {
+  opacity: 0.7;
+}
+
+/* 「自分のパートの募集だけ」のチェックボックス */
+.filter-mypart {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: bold;
+}
+
+.filter-mypart input {
+  width: auto;
+}
+
+/* 入力欄の下に添える、動作の補足説明 */
+.field-note {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.78rem;
+  color: #666;
+}
+
+/* 自分の投稿は、他の人の投稿と一目で見分けられるように左端に色を付ける */
+.post-card-mine {
+  border-left: 4px solid var(--color-primary);
+}
+
+/* 「自分の募集」「みんなの募集」など、一覧を区切る見出し */
+.section-heading {
+  margin-top: 2rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 2px solid var(--color-primary);
+  font-size: 1.1rem;
+}
+
 /* 募集一覧のタイトル横に出る「新着」バッジ */
 .post-new-badge {
   margin-left: 0.5rem;
@@ -376,17 +524,76 @@ body {
   font-size: 1rem;
 }
 
-/* 画面下に数秒だけ出る小さな通知（トースト） */
+/* 画面下に数秒だけ出る通知（トースト）。
+   見落とされないよう、色・大きさ・動きで目立たせている */
 .toast {
   position: fixed;
   left: 50%;
-  bottom: 1.5rem;
+  bottom: 2rem;
   transform: translateX(-50%);
-  background: #2f2f2f;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  max-width: min(90vw, 30rem);
+  background: var(--color-primary);
   color: white;
-  padding: 0.6rem 1.2rem;
-  border-radius: 999px;
-  font-size: 0.9rem;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+  padding: 0.9rem 1.4rem;
+  border-radius: 10px;
+  font-size: 1rem;
+  font-weight: bold;
+  line-height: 1.5;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
   z-index: 100;
+  animation: toast-in 0.25s ease-out;
+}
+
+/* 押せる通知（押すと参加希望のページへ移動する） */
+.toast-link {
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.toast-body {
+  flex: 1;
+}
+
+/* 押せることが分かるようにする「見る →」の部分 */
+.toast-action {
+  flex-shrink: 0;
+  padding-left: 0.7rem;
+  margin-left: 0.2rem;
+  border-left: 1px solid rgba(255, 255, 255, 0.45);
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+
+/* 先頭の丸い「!」マーク */
+.toast-mark {
+  flex-shrink: 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: white;
+  color: var(--color-primary);
+  display: grid;
+  place-items: center;
+  font-size: 0.95rem;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 1rem);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+/* 画面の動きを減らす設定にしている人には、動かさずに表示する */
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+  }
 }

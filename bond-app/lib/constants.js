@@ -3,15 +3,43 @@
 // プロフィール入力・募集投稿の両方から使うので、
 // 選択肢を増やしたり減らしたいときは、このファイルだけ直せば全画面に反映される。
 
-// 楽器パートの選択肢
+// 楽器パートの選択肢。
+// 「ギターボーカル」のように兼任するパートも1つの選択肢として用意している
+// （「ギター」と「ボーカル」の2つを選ばせると、募集の意図がぼやけるため）。
 export const PART_OPTIONS = [
   "ボーカル",
   "ギター",
+  "ギターボーカル",
   "ベース",
+  "ベースボーカル",
   "ドラム",
   "キーボード",
   "その他",
 ];
+
+// 1つのパートで募集できる人数の上限（ギターを2人募集する、など）
+export const MAX_PART_COUNT = 5;
+
+// 募集のパート行（同じパートが人数分ある）を、表示用にパートごとへまとめる。
+// 例: ギターの行が2つあり、1つが決定済みなら
+//     { part: "ギター", total: 2, openCount: 1 } を返す。
+// 一覧では、これをもとに「ギター: 募集中（残り1人）」のように表示する。
+export function summarizeParts(partRows) {
+  const summaryByPart = new Map();
+
+  for (const partRow of partRows ?? []) {
+    const current = summaryByPart.get(partRow.part) ?? {
+      part: partRow.part,
+      total: 0,
+      openCount: 0,
+    };
+    current.total += 1;
+    if (partRow.status === "open") current.openCount += 1;
+    summaryByPart.set(partRow.part, current);
+  }
+
+  return [...summaryByPart.values()];
+}
 
 // 音楽ジャンルの選択肢（複数選べる）
 export const GENRE_OPTIONS = [

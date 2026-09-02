@@ -27,12 +27,50 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/lib/supabaseClient";
 import { getYoutubeEmbedUrl } from "@/lib/youtube";
-import { PART_OPTIONS, getRegionByPrefecture } from "@/lib/constants";
+import {
+  PART_OPTIONS,
+  getRegionByPrefecture,
+  summarizeParts,
+} from "@/lib/constants";
 import AreaSelect from "@/app/components/AreaSelect";
 import GenreCheckboxes from "@/app/components/GenreCheckboxes";
 import Toast from "@/app/components/Toast";
 import { getPostsLastReadAt, markPostsPageAsRead } from "@/lib/posts";
 import { createGroupChat } from "@/lib/group";
+
+// 募集しているパートが「すべて決定済み」になったら、その募集は終了とみなす。
+// 応募しても入れるパートが残っていないため、一覧では下部に送り、
+// 参加希望ボタンも出さない。
+function isPostClosed(post) {
+  const parts = post.recruit_post_parts ?? [];
+  return parts.length > 0 && parts.every((partRow) => partRow.status === "filled");
+}
+
+// 同じパートが複数ある場合に、「1人目」「2人目」の目印を付ける。
+// 1人しか募集していないパートには、番号を付けない（かえって分かりにくいため）。
+function numberSamePartRows(partRows) {
+  const totalByPart = new Map();
+  for (const partRow of partRows ?? []) {
+    totalByPart.set(partRow.part, (totalByPart.get(partRow.part) ?? 0) + 1);
+  }
+
+  const seenByPart = new Map();
+  return (partRows ?? []).map((partRow) => {
+    const seen = (seenByPart.get(partRow.part) ?? 0) + 1;
+    seenByPart.set(partRow.part, seen);
+
+    const total = totalByPart.get(partRow.part);
+    return { ...partRow, label: total > 1 ? ` ${seen}人目` : "" };
+  });
+}
+
+// 募集中の投稿を先に、終了した投稿を後ろに並べ替える。
+// （JavaScriptの並べ替えは同じ値の順序を保つので、その中では新しい順のまま）
+function sortClosedLast(list) {
+  return [...list].sort(
+    (a, b) => Number(isPostClosed(a)) - Number(isPostClosed(b)),
+  );
+}
 
 export default function PostsPage() {
   const router = useRouter();
@@ -55,6 +93,10 @@ export default function PostsPage() {
   const [filterPart, setFilterPart] = useState("");
   const [filterGenres, setFilterGenres] = useState([]);
   const [filterArea, setFilterArea] = useState("");
+  // 自分のプロフィールに登録したパート（絞り込みの目印に使う）
+  const [myPart, setMyPart] = useState("");
+  // 「自分のパートを募集している投稿だけ」に絞るかどうか
+  const [onlyMyPart, setOnlyMyPart] = useState(false);
 
   useEffect(() => {
     async function loadPosts() {
@@ -66,11 +108,20 @@ export default function PostsPage() {
       }
       setCurrentUserId(user.id);
 
+      // 自分のパートを取得しておく（「自分のパートの募集だけ」を出す絞り込みに使う）
+      const { data: myProfile } = await supabase
+        .from("profiles")
+        .select("part")
+        .eq("id", user.id)
+        .maybeSingle();
+
+      setMyPart(myProfile?.part ?? "");
+
       // 投稿本体と、それに紐づくパートの募集状況を一緒に取得する
       const { data: postRows, error: postsError } = await supabase
         .from("recruit_posts")
         .select(
-          "id, title, genres, area, youtube_url, description, user_id, created_at, group_chat_created_at, recruit_post_parts(id, part, status)"
+          "id, title, genres, area, youtube_url, description, user_id, created_at, group_chat_created_at, recruit_post_parts(id, part, status)",
         )
         .order("created_at", { ascending: false });
 
@@ -95,7 +146,10 @@ export default function PostsPage() {
         .in("id", userIds);
 
       const displayNameById = new Map(
-        (profileRows ?? []).map((profile) => [profile.id, profile.display_name])
+        (profileRows ?? []).map((profile) => [
+          profile.id,
+          profile.display_name,
+        ]),
       );
 
       // 前回このページを見た時刻より後に投稿された、他の人の募集を「新着」とする。
@@ -121,7 +175,7 @@ export default function PostsPage() {
       for (const row of acceptedRows ?? []) {
         acceptedCountByPostId.set(
           row.post_id,
-          (acceptedCountByPostId.get(row.post_id) ?? 0) + 1
+          (acceptedCountByPostId.get(row.post_id) ?? 0) + 1,
         );
       }
 
@@ -143,7 +197,7 @@ export default function PostsPage() {
         .eq("applicant_id", user.id);
 
       setAppliedPostIds(
-        new Set((applicationRows ?? []).map((row) => row.post_id))
+        new Set((applicationRows ?? []).map((row) => row.post_id)),
       );
 
       setIsLoading(false);
@@ -191,8 +245,8 @@ export default function PostsPage() {
       prevPosts.map((post) =>
         post.id === postId
           ? { ...post, group_chat_created_at: new Date().toISOString() }
-          : post
-      )
+          : post,
+      ),
     );
     setToastMessage("グループチャットを作成しました");
   }
@@ -205,7 +259,7 @@ export default function PostsPage() {
     const isConfirmed = window.confirm(
       `募集「${postTitle}」を削除します。\n\n` +
         "この募集に届いた参加希望と、チャットのやり取りもすべて消えます。\n" +
-        "元に戻すことはできません。削除してよろしいですか？"
+        "元に戻すことはできません。削除してよろしいですか？",
     );
     if (!isConfirmed) return;
 
@@ -253,22 +307,25 @@ export default function PostsPage() {
               recruit_post_parts: post.recruit_post_parts.map((partRow) =>
                 partRow.id === partRowId
                   ? { ...partRow, status: newStatus }
-                  : partRow
+                  : partRow,
               ),
-            }
-      )
+            },
+      ),
     );
   }
 
   // 絞り込み条件に合う投稿だけを残す。
-  // パート: 選んだパートを募集している投稿だけ
+  // パート: 選んだパートを「募集中」で探している投稿だけ。
+  //   すでに「決定済み」のパートは、応募しても入れないので対象から外す。
   // ジャンル: 選んだジャンルのうち、どれか1つでも含む投稿（複数選んだ場合はOR条件）
   // エリア: 選んだ都道府県と一致する投稿だけ
   const filteredPosts = useMemo(() => {
     return posts.filter((post) => {
       const matchesPart =
         !filterPart ||
-        post.recruit_post_parts.some((partRow) => partRow.part === filterPart);
+        post.recruit_post_parts.some(
+          (partRow) => partRow.part === filterPart && partRow.status === "open",
+        );
 
       const matchesGenres =
         filterGenres.length === 0 ||
@@ -276,14 +333,43 @@ export default function PostsPage() {
 
       const matchesArea = !filterArea || post.area === filterArea;
 
-      return matchesPart && matchesGenres && matchesArea;
+      // 「自分のパートの募集だけ」がオンのときは、自分のパートを
+      // 「募集中」で探している投稿だけを残す
+      const matchesMyPart =
+        !onlyMyPart ||
+        !myPart ||
+        post.recruit_post_parts.some(
+          (partRow) => partRow.part === myPart && partRow.status === "open",
+        );
+
+      return matchesPart && matchesGenres && matchesArea && matchesMyPart;
     });
-  }, [posts, filterPart, filterGenres, filterArea]);
+  }, [posts, filterPart, filterGenres, filterArea, onlyMyPart, myPart]);
+
+  // 絞り込んだ結果を「自分の募集」と「他の人の募集」に分ける。
+  // 自分の投稿は管理するもの、他の人の投稿は応募先を探すもので目的が違うため、
+  // 画面上でも別の見出しに分けて表示する。
+  const myPosts = useMemo(
+    () =>
+      sortClosedLast(
+        filteredPosts.filter((post) => post.user_id === currentUserId),
+      ),
+    [filteredPosts, currentUserId],
+  );
+
+  const otherPosts = useMemo(
+    () =>
+      sortClosedLast(
+        filteredPosts.filter((post) => post.user_id !== currentUserId),
+      ),
+    [filteredPosts, currentUserId],
+  );
 
   function handleResetFilters() {
     setFilterPart("");
     setFilterGenres([]);
     setFilterArea("");
+    setOnlyMyPart(false);
   }
 
   if (isLoading) {
@@ -307,6 +393,18 @@ export default function PostsPage() {
       {errorMessage && <p className="error-text">{errorMessage}</p>}
 
       <div className="form filter-form">
+        {/* プロフィールにパートを登録していれば、自分向けの募集をすぐ探せる */}
+        {myPart && (
+          <label className="filter-mypart">
+            <input
+              type="checkbox"
+              checked={onlyMyPart}
+              onChange={(e) => setOnlyMyPart(e.target.checked)}
+            />
+            自分のパート（{myPart}）を募集している投稿だけ
+          </label>
+        )}
+
         <label>
           パート
           <select
@@ -314,12 +412,16 @@ export default function PostsPage() {
             onChange={(e) => setFilterPart(e.target.value)}
           >
             <option value="">すべて</option>
+            {/* 選んだパートを「募集中」で探している投稿だけが残る */}
             {PART_OPTIONS.map((part) => (
               <option key={part} value={part}>
                 {part}
               </option>
             ))}
           </select>
+          <span className="field-note">
+            そのパートを「募集中」の投稿だけが表示されます（決定済みは除く）
+          </span>
         </label>
 
         <GenreCheckboxes
@@ -346,150 +448,181 @@ export default function PostsPage() {
 
       {posts.length === 0 && !errorMessage && <p>まだ募集投稿がありません。</p>}
 
-      {posts.length > 0 && filteredPosts.length === 0 && !errorMessage && (
-        <p>条件に合う募集投稿がありません。</p>
+      {/* 自分の募集と、他の人の募集を別の見出しに分けて表示する。
+          自分の投稿は「管理するもの」、他の人の投稿は「応募先を探すもの」で
+          目的が違うため、混ざらないようにしている。 */}
+      <h2 className="section-heading">自分の募集</h2>
+      {myPosts.length === 0 ? (
+        <p className="post-meta">
+          まだ自分の募集はありません（絞り込み条件に合うものがない場合も含みます）。
+        </p>
+      ) : (
+        <div className="post-list">{myPosts.map(renderPostCard)}</div>
       )}
 
-      <div className="post-list">
-        {filteredPosts.map((post) => {
-          const embedUrl = getYoutubeEmbedUrl(post.youtube_url);
-          const region = getRegionByPrefecture(post.area);
-          const isMyPost = post.user_id === currentUserId;
-
-          return (
-            <article key={post.id} className="post-card">
-              <h2>
-                {post.title}
-                {post.isNew && (
-                  <span className="badge badge-open post-new-badge">新着</span>
-                )}
-              </h2>
-              <p className="post-meta">
-                投稿者:{" "}
-                <Link href={`/users/${post.user_id}`}>{post.hostName}</Link>
-                {post.genres?.length > 0 &&
-                  ` ／ ジャンル: ${post.genres.join("・")}`}
-                {post.area && ` ／ エリア: ${region ? `${region} ` : ""}${post.area}`}
-              </p>
-              {post.description && <p>{post.description}</p>}
-
-              {embedUrl && (
-                <div className="youtube-embed">
-                  <iframe
-                    src={embedUrl}
-                    title={`${post.title} の参考音源`}
-                    allowFullScreen
-                  />
-                </div>
-              )}
-
-              {isMyPost ? (
-                // 自分の投稿: パートごとに状態を変更できる
-                <div className="part-status-editor">
-                  <p className="post-meta">
-                    自分の投稿です。メンバーが決まったら状態を変更できます。
-                  </p>
-                  {post.recruit_post_parts.map((partRow) => (
-                    <div key={partRow.id} className="part-row">
-                      <span>{partRow.part}</span>
-                      <select
-                        value={partRow.status}
-                        onChange={(e) =>
-                          handleStatusChange(post.id, partRow.id, e.target.value)
-                        }
-                      >
-                        <option value="open">募集中</option>
-                        <option value="filled">決定済み</option>
-                      </select>
-                    </div>
-                  ))}
-
-                  {/* 承諾した応募者がいれば、グループチャットを始められる */}
-                  {post.acceptedCount > 0 && (
-                    <div className="button-row">
-                      {post.group_chat_created_at ? (
-                        <Link href={`/groups/${post.id}`} className="button">
-                          グループチャット（{post.acceptedCount + 1}人）
-                        </Link>
-                      ) : (
-                        <button
-                          type="button"
-                          className="button"
-                          disabled={creatingGroupPostId === post.id}
-                          onClick={() => handleCreateGroup(post.id)}
-                        >
-                          {creatingGroupPostId === post.id
-                            ? "作成中..."
-                            : `グループチャットを作る（承諾済み ${post.acceptedCount}人）`}
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="button-row">
-                    <Link
-                      href={`/posts/${post.id}/edit`}
-                      className="button button-secondary"
-                    >
-                      編集
-                    </Link>
-                    <button
-                      type="button"
-                      className="button button-danger"
-                      disabled={deletingPostId === post.id}
-                      onClick={() => handleDelete(post.id, post.title)}
-                    >
-                      {deletingPostId === post.id ? "削除中..." : "削除"}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  {/* 他の人の投稿: 状態を見るだけ */}
-                  <div className="part-badges">
-                    {post.recruit_post_parts.map((partRow) => (
-                      <span
-                        key={partRow.id}
-                        className={`badge ${
-                          partRow.status === "filled"
-                            ? "badge-filled"
-                            : "badge-open"
-                        }`}
-                      >
-                        {partRow.part}:{" "}
-                        {partRow.status === "filled" ? "決定済み" : "募集中"}
-                      </span>
-                    ))}
-                  </div>
-
-                  <div className="button-row">
-                    {appliedPostIds.has(post.id) ? (
-                      <span className="badge badge-filled">応募済み</span>
-                    ) : (
-                      <button
-                        className="button"
-                        disabled={applyingPostId === post.id}
-                        onClick={() => handleApply(post.id)}
-                      >
-                        {applyingPostId === post.id
-                          ? "送信中..."
-                          : "参加希望"}
-                      </button>
-                    )}
-                    {/* 応募する前に、どんな人が募集しているか確認できるようにする */}
-                    <Link
-                      href={`/users/${post.user_id}`}
-                      className="button button-secondary"
-                    >
-                      投稿者のプロフィール
-                    </Link>
-                  </div>
-                </>
-              )}
-            </article>
-          );
-        })}
-      </div>
+      <h2 className="section-heading">みんなの募集</h2>
+      {otherPosts.length === 0 ? (
+        <p className="post-meta">条件に合う他の人の募集はありません。</p>
+      ) : (
+        <div className="post-list">{otherPosts.map(renderPostCard)}</div>
+      )}
     </div>
   );
+
+  function renderPostCard(post) {
+    const embedUrl = getYoutubeEmbedUrl(post.youtube_url);
+    const region = getRegionByPrefecture(post.area);
+    const isMyPost = post.user_id === currentUserId;
+    const closed = isPostClosed(post);
+
+    return (
+      <article
+        key={post.id}
+        className={`post-card ${isMyPost ? "post-card-mine" : ""} ${
+          closed ? "post-card-closed" : ""
+        }`}
+      >
+        <h2>
+          {post.title}
+          {closed && (
+            <span className="badge badge-filled post-new-badge">募集終了</span>
+          )}
+          {post.isNew && !closed && (
+            <span className="badge badge-open post-new-badge">新着</span>
+          )}
+        </h2>
+        <p className="post-meta">
+          投稿者: <Link href={`/users/${post.user_id}`}>{post.hostName}</Link>
+          {post.genres?.length > 0 && ` ／ ジャンル: ${post.genres.join("・")}`}
+          {post.area && ` ／ エリア: ${region ? `${region} ` : ""}${post.area}`}
+        </p>
+        {post.description && <p>{post.description}</p>}
+
+        {embedUrl && (
+          <div className="youtube-embed">
+            <iframe
+              src={embedUrl}
+              title={`${post.title} の参考音源`}
+              allowFullScreen
+            />
+          </div>
+        )}
+
+        {isMyPost ? (
+          // 自分の投稿: パートごとに状態を変更できる
+          <div className="part-status-editor">
+            <p className="post-meta">
+              自分の投稿です。メンバーが決まったら状態を変更できます。
+            </p>
+            {/* 同じパートを複数人募集している場合は「ギター 1人目 / 2人目」と
+                並ぶので、何人目かが分かるように番号を添える */}
+            {numberSamePartRows(post.recruit_post_parts).map((partRow) => (
+              <div key={partRow.id} className="part-row">
+                <span>
+                  {partRow.part}
+                  {partRow.label}
+                </span>
+                <select
+                  value={partRow.status}
+                  onChange={(e) =>
+                    handleStatusChange(post.id, partRow.id, e.target.value)
+                  }
+                >
+                  <option value="open">募集中</option>
+                  <option value="filled">決定済み</option>
+                </select>
+              </div>
+            ))}
+
+            {/* 承諾した応募者がいれば、グループチャットを始められる */}
+            {post.acceptedCount > 0 && (
+              <div className="button-row">
+                {post.group_chat_created_at ? (
+                  <Link href={`/groups/${post.id}`} className="button">
+                    グループチャット（{post.acceptedCount + 1}人）
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={creatingGroupPostId === post.id}
+                    onClick={() => handleCreateGroup(post.id)}
+                  >
+                    {creatingGroupPostId === post.id
+                      ? "作成中..."
+                      : `グループチャットを作る（承諾済み ${post.acceptedCount}人）`}
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="button-row">
+              <Link
+                href={`/posts/${post.id}/edit`}
+                className="button button-secondary"
+              >
+                編集
+              </Link>
+              <button
+                type="button"
+                className="button button-danger"
+                disabled={deletingPostId === post.id}
+                onClick={() => handleDelete(post.id, post.title)}
+              >
+                {deletingPostId === post.id ? "削除中..." : "削除"}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* 他の人の投稿: 状態を見るだけ。
+                同じパートを複数人募集している場合は「残り○人」とまとめて出す */}
+            <div className="part-badges">
+              {summarizeParts(post.recruit_post_parts).map((summary) => (
+                <span
+                  key={summary.part}
+                  className={`badge ${
+                    summary.openCount === 0 ? "badge-filled" : "badge-open"
+                  }`}
+                >
+                  {summary.part}:{" "}
+                  {summary.openCount === 0
+                    ? "決定済み"
+                    : summary.total > 1
+                      ? `募集中（あと${summary.openCount}人／${summary.total}人）`
+                      : "募集中"}
+                </span>
+              ))}
+            </div>
+
+            <div className="button-row">
+              {/* 全パートが決まった募集には、応募しても入れないので出さない */}
+              {closed ? (
+                <span className="post-meta">
+                  この募集は、すべてのパートが決まりました
+                </span>
+              ) : appliedPostIds.has(post.id) ? (
+                <span className="badge badge-filled">応募済み</span>
+              ) : (
+                <button
+                  className="button"
+                  disabled={applyingPostId === post.id}
+                  onClick={() => handleApply(post.id)}
+                >
+                  {applyingPostId === post.id ? "送信中..." : "参加希望"}
+                </button>
+              )}
+              {/* 応募する前に、どんな人が募集しているか確認できるようにする */}
+              <Link
+                href={`/users/${post.user_id}`}
+                className="button button-secondary"
+              >
+                投稿者のプロフィール
+              </Link>
+            </div>
+          </>
+        )}
+      </article>
+    );
+  }
 }

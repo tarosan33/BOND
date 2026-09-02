@@ -5,11 +5,12 @@
 // 投稿フォーム（/posts/new）と同じ入力欄に、いま保存されている内容を
 // 読み込んで表示し、書き換えて保存できるようにする。
 //
-// 保存するときは、募集パートの増減も反映する必要がある。
-//   ・チェックを外したパート → recruit_post_parts の行を削除
-//   ・新しくチェックしたパート → 行を追加
-//   ・状態（募集中／決定済み）だけ変えたパート → その行を更新
-// この3つを、元の状態と今の状態を見比べて判断している。
+// 同じパートを複数人募集できるようにしているため、パートごとに
+// 「人数」を選ぶ形にしている（内部では人数分の行を持っている）。
+// 保存するときは、元の行数と見比べて、足りなければ追加し、多ければ削除する。
+// 減らすときは「募集中」の行から先に消し、すでに決まったメンバーの行を残す。
+//
+// 募集中／決定済みの切り替えは、募集一覧（/posts）の自分の投稿から行う。
 //
 // 自分の投稿以外は編集できないよう、ページを開いた時点で投稿者を確認する
 // （データベース側でも許可設定で守っているが、画面側でも同じ確認をしておく）。
@@ -17,7 +18,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
-import { PART_OPTIONS } from "@/lib/constants";
+import { PART_OPTIONS, MAX_PART_COUNT } from "@/lib/constants";
 import { getYoutubeEmbedUrl } from "@/lib/youtube";
 import AreaSelect from "@/app/components/AreaSelect";
 import GenreCheckboxes from "@/app/components/GenreCheckboxes";
@@ -82,12 +83,21 @@ export default function EditPostPage() {
       setDescription(post.description ?? "");
       setYoutubeUrl(post.youtube_url ?? "");
 
+      // 同じパートが人数分の行になっているので、パート名ごとにまとめる。
+      // { パート名: [{ id, status }, ...] }
       const partsByName = {};
       const selected = {};
       for (const partRow of post.recruit_post_parts ?? []) {
-        partsByName[partRow.part] = { id: partRow.id, status: partRow.status };
-        selected[partRow.part] = partRow.status;
+        if (!partsByName[partRow.part]) partsByName[partRow.part] = [];
+        partsByName[partRow.part].push({
+          id: partRow.id,
+          status: partRow.status,
+        });
       }
+      for (const [part, rows] of Object.entries(partsByName)) {
+        selected[part] = rows.length; // 選択中のパートは「募集人数」を持つ
+      }
+
       setOriginalParts(partsByName);
       setSelectedParts(selected);
 
@@ -103,14 +113,20 @@ export default function EditPostPage() {
       if (part in next) {
         delete next[part];
       } else {
-        next[part] = "open"; // 追加したときは「募集中」から始める
+        next[part] = 1; // 追加したときは1人から
       }
       return next;
     });
   }
 
-  function changePartStatus(part, status) {
-    setSelectedParts((prev) => ({ ...prev, [part]: status }));
+  function changePartCount(part, count) {
+    setSelectedParts((prev) => ({ ...prev, [part]: Number(count) }));
+  }
+
+  // そのパートで、すでに決定済みになっている人数（表示用）
+  function filledCountOf(part) {
+    return (originalParts[part] ?? []).filter((row) => row.status === "filled")
+      .length;
   }
 
   async function handleSubmit(event) {
@@ -144,10 +160,34 @@ export default function EditPostPage() {
     }
 
     // ----- パートの変更を反映する -----
-    // (1) チェックを外したパートの行を削除する
-    const removedPartIds = Object.entries(originalParts)
-      .filter(([part]) => !(part in selectedParts))
-      .map(([, partRow]) => partRow.id);
+    // 同じパートが人数分の行になっているので、パートごとに
+    // 「行が足りなければ足す・多ければ減らす」という考え方で合わせる。
+    //
+    // 減らすときは「募集中」の行から先に消す。
+    // すでに決まったメンバー（決定済み）の行を消さないようにするため。
+    const removedPartIds = [];
+    const addedPartRows = [];
+
+    for (const [part, rows] of Object.entries(originalParts)) {
+      const wantedCount = selectedParts[part] ?? 0; // チェックを外したら0人
+      if (wantedCount >= rows.length) continue;
+
+      const sorted = [...rows].sort((a, b) => {
+        if (a.status === b.status) return 0;
+        return a.status === "open" ? -1 : 1; // 募集中を先頭に
+      });
+      removedPartIds.push(
+        ...sorted.slice(0, rows.length - wantedCount).map((row) => row.id),
+      );
+    }
+
+    for (const [part, wantedCount] of partEntries) {
+      const currentCount = (originalParts[part] ?? []).length;
+      for (let i = 0; i < wantedCount - currentCount; i += 1) {
+        // 増やした分は「募集中」で作る
+        addedPartRows.push({ post_id: postId, part, status: "open" });
+      }
+    }
 
     if (removedPartIds.length > 0) {
       const { error } = await supabase
@@ -162,11 +202,6 @@ export default function EditPostPage() {
       }
     }
 
-    // (2) 新しくチェックしたパートの行を追加する
-    const addedPartRows = partEntries
-      .filter(([part]) => !(part in originalParts))
-      .map(([part, status]) => ({ post_id: postId, part, status }));
-
     if (addedPartRows.length > 0) {
       const { error } = await supabase
         .from("recruit_post_parts")
@@ -175,25 +210,6 @@ export default function EditPostPage() {
       if (error) {
         setIsSubmitting(false);
         setErrorMessage(`パートの追加に失敗しました: ${error.message}`);
-        return;
-      }
-    }
-
-    // (3) もともとあって、状態だけ変わったパートの行を更新する
-    const changedParts = partEntries.filter(
-      ([part, status]) =>
-        part in originalParts && originalParts[part].status !== status
-    );
-
-    for (const [part, status] of changedParts) {
-      const { error } = await supabase
-        .from("recruit_post_parts")
-        .update({ status })
-        .eq("id", originalParts[part].id);
-
-      if (error) {
-        setIsSubmitting(false);
-        setErrorMessage(`パートの状態の保存に失敗しました: ${error.message}`);
         return;
       }
     }
@@ -266,7 +282,11 @@ export default function EditPostPage() {
         )}
 
         <fieldset className="part-selector">
-          <legend>募集するパートと状態</legend>
+          <legend>募集するパートと人数</legend>
+          <p className="field-note">
+            募集中／決定済みの切り替えは、募集一覧の自分の投稿から行えます。
+            人数を減らすときは「募集中」の枠から先に減ります。
+          </p>
           {PART_OPTIONS.map((part) => (
             <div key={part} className="part-row">
               <label className="part-checkbox">
@@ -278,13 +298,25 @@ export default function EditPostPage() {
                 {part}
               </label>
               {part in selectedParts && (
-                <select
-                  value={selectedParts[part]}
-                  onChange={(e) => changePartStatus(part, e.target.value)}
-                >
-                  <option value="open">募集中</option>
-                  <option value="filled">決定済み</option>
-                </select>
+                <>
+                  <select
+                    value={selectedParts[part]}
+                    onChange={(e) => changePartCount(part, e.target.value)}
+                  >
+                    {Array.from({ length: MAX_PART_COUNT }, (_, i) => i + 1).map(
+                      (count) => (
+                        <option key={count} value={count}>
+                          {count}人
+                        </option>
+                      ),
+                    )}
+                  </select>
+                  {filledCountOf(part) > 0 && (
+                    <span className="field-note">
+                      うち{filledCountOf(part)}人は決定済み
+                    </span>
+                  )}
+                </>
               )}
             </div>
           ))}
