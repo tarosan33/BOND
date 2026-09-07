@@ -15,6 +15,7 @@ import { supabase } from "@/lib/supabaseClient";
 import { getRegionByPrefecture } from "@/lib/constants";
 import { blockUser, unblockUser, getMyBlockedUserIds } from "@/lib/blocks";
 import Toast from "@/app/components/Toast";
+import ReportForm from "@/app/components/ReportForm";
 
 export default function UserProfilePage() {
   const router = useRouter();
@@ -200,6 +201,15 @@ export default function UserProfilePage() {
       </div>
 
       {errorMessage && <p className="error-text">{errorMessage}</p>}
+
+      {/* 自分以外のプロフィールにだけ、通報の入口を出す */}
+      {!isMe && currentUserId && (
+        <ReportForm
+          reporterId={currentUserId}
+          reportedUserId={userId}
+          reportedName={profile.display_name || "この人"}
+        />
+      )}
     </div>
   );
 }

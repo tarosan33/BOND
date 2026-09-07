@@ -19,6 +19,7 @@ import { supabase } from "@/lib/supabaseClient";
 import { markApplicationAsRead } from "@/lib/chat";
 import Toast from "@/app/components/Toast";
 import { getBlockedUserIds } from "@/lib/blocks";
+import ReportForm from "@/app/components/ReportForm";
 
 export default function ChatPage() {
   const router = useRouter();
@@ -26,6 +27,8 @@ export default function ChatPage() {
 
   const [currentUserId, setCurrentUserId] = useState(null);
   const [partnerName, setPartnerName] = useState("");
+  // 通報するときに相手を指定するため、相手のIDも覚えておく
+  const [partnerId, setPartnerId] = useState(null);
   const [postTitle, setPostTitle] = useState("");
   const [messages, setMessages] = useState([]);
   const [newMessage, setNewMessage] = useState("");
@@ -109,13 +112,13 @@ export default function ChatPage() {
       setPostTitle(post?.title ?? "");
 
       // 相手（自分が応募者ならホスト、自分がホストなら応募者）
-      const partnerId = isApplicant ? hostId : application.applicant_id;
+      const partnerUserId = isApplicant ? hostId : application.applicant_id;
 
       // ブロック関係にある相手のチャットは開けない。
       // どちらがブロックしたかは区別せず、同じ表示にする
       // （「あなたがブロックされています」と伝わらないようにするため）。
       const blockedIds = await getBlockedUserIds(user.id);
-      if (blockedIds.includes(partnerId)) {
+      if (blockedIds.includes(partnerUserId)) {
         setErrorMessage(
           "ブロックしているため、この相手とはやり取りできません。（ブロックした人のページから解除できます）",
         );
@@ -127,10 +130,11 @@ export default function ChatPage() {
       const { data: partnerProfile } = await supabase
         .from("profiles")
         .select("display_name")
-        .eq("id", partnerId)
+        .eq("id", partnerUserId)
         .single();
 
       setPartnerName(partnerProfile?.display_name || "名前未設定のユーザー");
+      setPartnerId(partnerUserId);
 
       await fetchMessages(user.id);
       setIsLoading(false);
@@ -238,6 +242,15 @@ export default function ChatPage() {
             {isSending ? "送信中..." : "送信"}
           </button>
         </form>
+      )}
+
+      {/* 困ったときのために、チャットからも通報できるようにしておく */}
+      {partnerId && currentUserId && (
+        <ReportForm
+          reporterId={currentUserId}
+          reportedUserId={partnerId}
+          reportedName={partnerName}
+        />
       )}
     </div>
   );

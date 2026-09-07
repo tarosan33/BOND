@@ -65,6 +65,9 @@ export default function LoginPage() {
         </button>
       </form>
       <p>
+        <Link href="/forgot-password">パスワードをお忘れの方</Link>
+      </p>
+      <p>
         アカウントをお持ちでない方は <Link href="/signup">こちら</Link>
       </p>
     </div>

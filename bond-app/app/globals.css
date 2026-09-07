@@ -367,6 +367,15 @@ body {
   font-weight: bold;
 }
 
+/* 通報フォーム。開いたときだけ表示される */
+.report-form {
+  margin-top: 1.5rem;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-bg);
+}
+
 /* 保存前の注意書きなど、読んでほしい案内のまとまり */
 .notice {
   background: #fff8e6;
