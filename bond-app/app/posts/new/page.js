@@ -14,7 +14,12 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
-import { PART_OPTIONS, MAX_PART_COUNT } from "@/lib/constants";
+import {
+  PART_OPTIONS,
+  MAX_PART_COUNT,
+  PURPOSE_OPTIONS,
+  FREQUENCY_OPTIONS,
+} from "@/lib/constants";
 import { getYoutubeEmbedUrl } from "@/lib/youtube";
 import AreaSelect from "@/app/components/AreaSelect";
 import GenreCheckboxes from "@/app/components/GenreCheckboxes";
@@ -27,6 +32,11 @@ export default function NewPostPage() {
   const [area, setArea] = useState("");
   const [description, setDescription] = useState("");
   const [youtubeUrl, setYoutubeUrl] = useState("");
+  // 応募する前に「熱量」が分かるようにするための項目
+  const [purpose, setPurpose] = useState(PURPOSE_OPTIONS[0]);
+  const [frequency, setFrequency] = useState(FREQUENCY_OPTIONS[0]);
+  // 募集の期限（任意）。過ぎたら一覧では募集終了として扱う
+  const [deadline, setDeadline] = useState("");
   // 選んだパートだけをキーに持つ
   // { パート名: { count: 募集人数, status: "open" | "filled" } }
   const [selectedParts, setSelectedParts] = useState({});
@@ -93,6 +103,10 @@ export default function NewPostPage() {
         area,
         description,
         youtube_url: youtubeUrl || null,
+        purpose,
+        frequency,
+        // 未入力なら null（期限なし）にする
+        deadline: deadline || null,
       })
       .select()
       .single();
@@ -147,6 +161,43 @@ export default function NewPostPage() {
         <label>
           活動エリア
           <AreaSelect value={area} onChange={setArea} />
+        </label>
+        <label>
+          活動の目的
+          <select value={purpose} onChange={(e) => setPurpose(e.target.value)}>
+            {PURPOSE_OPTIONS.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          活動の頻度
+          <select
+            value={frequency}
+            onChange={(e) => setFrequency(e.target.value)}
+          >
+            {FREQUENCY_OPTIONS.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
+          <span className="field-note">
+            目的と頻度は、応募する人が「自分に合うか」を判断する材料になります
+          </span>
+        </label>
+        <label>
+          募集の期限（任意）
+          <input
+            type="date"
+            value={deadline}
+            onChange={(e) => setDeadline(e.target.value)}
+          />
+          <span className="field-note">
+            期限を過ぎると、一覧では「募集終了」として下の方に表示されます
+          </span>
         </label>
         <label>
           詳細説明

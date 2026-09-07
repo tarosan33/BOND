@@ -31,6 +31,8 @@ import {
   PART_OPTIONS,
   getRegionByPrefecture,
   summarizeParts,
+  PURPOSE_OPTIONS,
+  FREQUENCY_OPTIONS,
 } from "@/lib/constants";
 import AreaSelect from "@/app/components/AreaSelect";
 import GenreCheckboxes from "@/app/components/GenreCheckboxes";
@@ -39,12 +41,29 @@ import { getPostsLastReadAt, markPostsPageAsRead } from "@/lib/posts";
 import { createGroupChat } from "@/lib/group";
 import { getBlockedUserIds } from "@/lib/blocks";
 
-// 募集しているパートが「すべて決定済み」になったら、その募集は終了とみなす。
-// 応募しても入れるパートが残っていないため、一覧では下部に送り、
+// 募集の期限を過ぎているかどうか。
+// deadline は "2026-09-30" のような日付。その日の終わりまでは有効とする
+// （当日中はまだ応募できるようにするため）。
+function isPastDeadline(post) {
+  if (!post.deadline) return false;
+
+  const today = new Date();
+  const todayText = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+
+  return post.deadline < todayText;
+}
+
+// 次のどちらかに当てはまったら、その募集は終了とみなす。
+//   ・募集しているパートが「すべて決定済み」になった
+//   ・募集の期限を過ぎた
+// どちらも応募できない状態なので、一覧では下部に送り、
 // 参加希望ボタンも出さない。
 function isPostClosed(post) {
   const parts = post.recruit_post_parts ?? [];
-  return parts.length > 0 && parts.every((partRow) => partRow.status === "filled");
+  const allFilled =
+    parts.length > 0 && parts.every((partRow) => partRow.status === "filled");
+
+  return allFilled || isPastDeadline(post);
 }
 
 // 同じパートが複数ある場合に、「1人目」「2人目」の目印を付ける。
@@ -94,6 +113,9 @@ export default function PostsPage() {
   const [filterPart, setFilterPart] = useState("");
   const [filterGenres, setFilterGenres] = useState([]);
   const [filterArea, setFilterArea] = useState("");
+  // 目的・頻度での絞り込み（未選択=すべて）
+  const [filterPurpose, setFilterPurpose] = useState("");
+  const [filterFrequency, setFilterFrequency] = useState("");
   // 自分のプロフィールに登録したパート（絞り込みの目印に使う）
   const [myPart, setMyPart] = useState("");
   // 「自分のパートを募集している投稿だけ」に絞るかどうか
@@ -125,7 +147,7 @@ export default function PostsPage() {
       const { data: postRows, error: postsError } = await supabase
         .from("recruit_posts")
         .select(
-          "id, title, genres, area, youtube_url, description, user_id, created_at, group_chat_created_at, recruit_post_parts(id, part, status)",
+          "id, title, genres, area, youtube_url, description, user_id, created_at, group_chat_created_at, purpose, frequency, deadline, recruit_post_parts(id, part, status)",
         )
         .order("created_at", { ascending: false });
 
@@ -354,9 +376,29 @@ export default function PostsPage() {
           (partRow) => partRow.part === myPart && partRow.status === "open",
         );
 
-      return matchesPart && matchesGenres && matchesArea && matchesMyPart;
+      const matchesPurpose = !filterPurpose || post.purpose === filterPurpose;
+      const matchesFrequency =
+        !filterFrequency || post.frequency === filterFrequency;
+
+      return (
+        matchesPart &&
+        matchesGenres &&
+        matchesArea &&
+        matchesMyPart &&
+        matchesPurpose &&
+        matchesFrequency
+      );
     });
-  }, [posts, filterPart, filterGenres, filterArea, onlyMyPart, myPart]);
+  }, [
+    posts,
+    filterPart,
+    filterGenres,
+    filterArea,
+    onlyMyPart,
+    myPart,
+    filterPurpose,
+    filterFrequency,
+  ]);
 
   // 絞り込んだ結果を「自分の募集」と「他の人の募集」に分ける。
   // 自分の投稿は管理するもの、他の人の投稿は応募先を探すもので目的が違うため、
@@ -382,6 +424,8 @@ export default function PostsPage() {
     setFilterGenres([]);
     setFilterArea("");
     setOnlyMyPart(false);
+    setFilterPurpose("");
+    setFilterFrequency("");
   }
 
   if (isLoading) {
@@ -447,6 +491,36 @@ export default function PostsPage() {
           <AreaSelect value={filterArea} onChange={setFilterArea} />
         </label>
 
+        <label>
+          活動の目的
+          <select
+            value={filterPurpose}
+            onChange={(e) => setFilterPurpose(e.target.value)}
+          >
+            <option value="">すべて</option>
+            {PURPOSE_OPTIONS.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label>
+          活動の頻度
+          <select
+            value={filterFrequency}
+            onChange={(e) => setFilterFrequency(e.target.value)}
+          >
+            <option value="">すべて</option>
+            {FREQUENCY_OPTIONS.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
+        </label>
+
         <div className="button-row">
           <button
             type="button"
@@ -508,6 +582,18 @@ export default function PostsPage() {
           {post.genres?.length > 0 && ` ／ ジャンル: ${post.genres.join("・")}`}
           {post.area && ` ／ エリア: ${region ? `${region} ` : ""}${post.area}`}
         </p>
+
+        {/* 応募する前に「自分に合うか」を判断できるようにする情報 */}
+        {(post.purpose || post.frequency || post.deadline) && (
+          <p className="post-meta">
+            {post.purpose && `目的: ${post.purpose}`}
+            {post.frequency && ` ／ 頻度: ${post.frequency}`}
+            {post.deadline &&
+              ` ／ 募集期限: ${post.deadline}${
+                isPastDeadline(post) ? "（期限切れ）" : ""
+              }`}
+          </p>
+        )}
         {post.description && <p>{post.description}</p>}
 
         {embedUrl && (
@@ -611,7 +697,9 @@ export default function PostsPage() {
               {/* 全パートが決まった募集には、応募しても入れないので出さない */}
               {closed ? (
                 <span className="post-meta">
-                  この募集は、すべてのパートが決まりました
+                  {isPastDeadline(post)
+                    ? "この募集は、募集期限を過ぎました"
+                    : "この募集は、すべてのパートが決まりました"}
                 </span>
               ) : appliedPostIds.has(post.id) ? (
                 <span className="badge badge-filled">応募済み</span>

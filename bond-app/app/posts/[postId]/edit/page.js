@@ -18,7 +18,12 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
-import { PART_OPTIONS, MAX_PART_COUNT } from "@/lib/constants";
+import {
+  PART_OPTIONS,
+  MAX_PART_COUNT,
+  PURPOSE_OPTIONS,
+  FREQUENCY_OPTIONS,
+} from "@/lib/constants";
 import { getYoutubeEmbedUrl } from "@/lib/youtube";
 import AreaSelect from "@/app/components/AreaSelect";
 import GenreCheckboxes from "@/app/components/GenreCheckboxes";
@@ -32,6 +37,9 @@ export default function EditPostPage() {
   const [area, setArea] = useState("");
   const [description, setDescription] = useState("");
   const [youtubeUrl, setYoutubeUrl] = useState("");
+  const [purpose, setPurpose] = useState(PURPOSE_OPTIONS[0]);
+  const [frequency, setFrequency] = useState(FREQUENCY_OPTIONS[0]);
+  const [deadline, setDeadline] = useState("");
   // 選んだパートだけをキーに持つ { パート名: "open" | "filled" }
   const [selectedParts, setSelectedParts] = useState({});
   // 読み込んだ時点のパート情報。保存時に「何が変わったか」を判断するために使う
@@ -58,7 +66,7 @@ export default function EditPostPage() {
       const { data: post, error: postError } = await supabase
         .from("recruit_posts")
         .select(
-          "id, user_id, title, genres, area, youtube_url, description, recruit_post_parts(id, part, status)"
+          "id, user_id, title, genres, area, youtube_url, description, purpose, frequency, deadline, recruit_post_parts(id, part, status)"
         )
         .eq("id", postId)
         .single();
@@ -82,6 +90,9 @@ export default function EditPostPage() {
       setArea(post.area ?? "");
       setDescription(post.description ?? "");
       setYoutubeUrl(post.youtube_url ?? "");
+      setPurpose(post.purpose ?? PURPOSE_OPTIONS[0]);
+      setFrequency(post.frequency ?? FREQUENCY_OPTIONS[0]);
+      setDeadline(post.deadline ?? "");
 
       // 同じパートが人数分の行になっているので、パート名ごとにまとめる。
       // { パート名: [{ id, status }, ...] }
@@ -150,6 +161,9 @@ export default function EditPostPage() {
         area,
         description,
         youtube_url: youtubeUrl || null,
+        purpose,
+        frequency,
+        deadline: deadline || null,
       })
       .eq("id", postId);
 
@@ -251,6 +265,40 @@ export default function EditPostPage() {
         <label>
           活動エリア
           <AreaSelect value={area} onChange={setArea} />
+        </label>
+        <label>
+          活動の目的
+          <select value={purpose} onChange={(e) => setPurpose(e.target.value)}>
+            {PURPOSE_OPTIONS.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          活動の頻度
+          <select
+            value={frequency}
+            onChange={(e) => setFrequency(e.target.value)}
+          >
+            {FREQUENCY_OPTIONS.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          募集の期限（任意）
+          <input
+            type="date"
+            value={deadline}
+            onChange={(e) => setDeadline(e.target.value)}
+          />
+          <span className="field-note">
+            期限を過ぎると、一覧では「募集終了」として下の方に表示されます
+          </span>
         </label>
         <label>
           詳細説明
