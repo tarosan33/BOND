@@ -13,6 +13,7 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/lib/supabaseClient";
 import { getRegionByPrefecture } from "@/lib/constants";
+import { getYoutubeEmbedUrl } from "@/lib/youtube";
 import { blockUser, unblockUser, getMyBlockedUserIds } from "@/lib/blocks";
 import Toast from "@/app/components/Toast";
 import ReportForm from "@/app/components/ReportForm";
@@ -49,7 +50,9 @@ export default function UserProfilePage() {
 
       const { data, error } = await supabase
         .from("profiles")
-        .select("display_name, part, genres, area, bio, favorite_bands")
+        .select(
+          "display_name, part, genres, area, bio, favorite_bands, video_url, experience, support_ok",
+        )
         .eq("id", userId)
         .maybeSingle();
 
@@ -129,6 +132,7 @@ export default function UserProfilePage() {
   }
 
   const region = getRegionByPrefecture(profile.area);
+  const videoEmbedUrl = getYoutubeEmbedUrl(profile.video_url);
 
   return (
     <div className="card">
@@ -143,7 +147,15 @@ export default function UserProfilePage() {
 
       <dl className="profile-view">
         <dt>パート</dt>
-        <dd>{profile.part || "未設定"}</dd>
+        <dd>
+          {profile.part || "未設定"}
+          {profile.experience && `（経験 ${profile.experience}）`}
+          {profile.support_ok && (
+            <span className="badge badge-open profile-support-badge">
+              サポート・掛け持ち歓迎
+            </span>
+          )}
+        </dd>
 
         <dt>好きなジャンル</dt>
         <dd>
@@ -165,6 +177,20 @@ export default function UserProfilePage() {
         <dt>自己紹介</dt>
         <dd className="profile-bio">{profile.bio || "未設定"}</dd>
       </dl>
+
+      {/* 演奏動画があれば埋め込んで表示する（腕が伝わるようにするため） */}
+      {videoEmbedUrl && (
+        <>
+          <p className="post-meta">演奏動画</p>
+          <div className="youtube-embed">
+            <iframe
+              src={videoEmbedUrl}
+              title={`${profile.display_name || "このユーザー"} の演奏動画`}
+              allowFullScreen
+            />
+          </div>
+        </>
+      )}
 
       <div className="button-row">
         {isMe ? (

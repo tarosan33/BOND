@@ -280,6 +280,23 @@ body {
   font-size: 1rem;
 }
 
+/* 「サポート・掛け持ち歓迎」のバッジ */
+.profile-support-badge {
+  margin-left: 0.5rem;
+  font-size: 0.75rem;
+}
+
+/* 「サポート・掛け持ち歓迎」などのチェックボックス付きラベル */
+.checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.checkbox-label input {
+  width: auto;
+}
+
 /* 自己紹介は改行をそのまま表示する */
 .profile-bio {
   white-space: pre-wrap;

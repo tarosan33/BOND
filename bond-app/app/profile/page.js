@@ -9,7 +9,8 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
-import { PART_OPTIONS } from "@/lib/constants";
+import { PART_OPTIONS, EXPERIENCE_OPTIONS } from "@/lib/constants";
+import { getYoutubeEmbedUrl } from "@/lib/youtube";
 import AreaSelect from "@/app/components/AreaSelect";
 import GenreCheckboxes from "@/app/components/GenreCheckboxes";
 
@@ -25,6 +26,11 @@ export default function ProfilePage() {
   const [area, setArea] = useState("");
   const [bio, setBio] = useState("");
   const [favoriteBands, setFavoriteBands] = useState("");
+  // 演奏を見てもらうための動画URL（YouTube）
+  const [videoUrl, setVideoUrl] = useState("");
+  const [experience, setExperience] = useState("");
+  // サポート・掛け持ちでの参加も歓迎かどうか
+  const [supportOk, setSupportOk] = useState(false);
   // 読み込んだ直後の内容。今の入力と見比べて「未保存の変更があるか」を判定する
   const [savedValues, setSavedValues] = useState(null);
 
@@ -42,7 +48,9 @@ export default function ProfilePage() {
       // 自分のプロフィール行を探す（まだ無ければ null が返る）
       const { data: profile } = await supabase
         .from("profiles")
-        .select("display_name, part, genres, area, bio, favorite_bands")
+        .select(
+          "display_name, part, genres, area, bio, favorite_bands, video_url, experience, support_ok"
+        )
         .eq("id", user.id)
         .maybeSingle();
 
@@ -53,6 +61,9 @@ export default function ProfilePage() {
         area: profile?.area ?? "",
         bio: profile?.bio ?? "",
         favoriteBands: profile?.favorite_bands ?? "",
+        videoUrl: profile?.video_url ?? "",
+        experience: profile?.experience ?? "",
+        supportOk: profile?.support_ok ?? false,
       };
 
       setDisplayName(loaded.displayName);
@@ -61,6 +72,9 @@ export default function ProfilePage() {
       setArea(loaded.area);
       setBio(loaded.bio);
       setFavoriteBands(loaded.favoriteBands);
+      setVideoUrl(loaded.videoUrl);
+      setExperience(loaded.experience);
+      setSupportOk(loaded.supportOk);
       setSavedValues(loaded);
 
       setIsLoading(false);
@@ -78,7 +92,10 @@ export default function ProfilePage() {
       genres.join(",") !== savedValues.genres.join(",") ||
       area !== savedValues.area ||
       bio !== savedValues.bio ||
-      favoriteBands !== savedValues.favoriteBands);
+      favoriteBands !== savedValues.favoriteBands ||
+      videoUrl !== savedValues.videoUrl ||
+      experience !== savedValues.experience ||
+      supportOk !== savedValues.supportOk);
 
   // 未保存のままタブを閉じる・再読み込みしようとしたら、ブラウザに確認させる。
   // （表示される文言はブラウザが決めるため、こちらでは指定できない）
@@ -145,6 +162,9 @@ export default function ProfilePage() {
       area,
       bio,
       favorite_bands: favoriteBands,
+      video_url: videoUrl || null,
+      experience: experience || null,
+      support_ok: supportOk,
       updated_at: new Date().toISOString(),
     });
 
@@ -156,7 +176,17 @@ export default function ProfilePage() {
     }
 
     // 保存できたので、「未保存の変更あり」の判定基準を今の内容に更新する
-    setSavedValues({ displayName, part, genres, area, bio, favoriteBands });
+    setSavedValues({
+      displayName,
+      part,
+      genres,
+      area,
+      bio,
+      favoriteBands,
+      videoUrl,
+      experience,
+      supportOk,
+    });
     setStatusMessage("保存しました。");
   }
 
@@ -221,6 +251,57 @@ export default function ProfilePage() {
           活動エリア
           <AreaSelect value={area} onChange={setArea} />
         </label>
+        <label>
+          演奏の経験年数（任意）
+          <select
+            value={experience}
+            onChange={(e) => setExperience(e.target.value)}
+          >
+            <option value="">未設定</option>
+            {EXPERIENCE_OPTIONS.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="checkbox-label">
+          <input
+            type="checkbox"
+            checked={supportOk}
+            onChange={(e) => setSupportOk(e.target.checked)}
+          />
+          サポート・掛け持ちでの参加も歓迎
+        </label>
+        <label>
+          演奏動画のURL（任意・YouTube）
+          <input
+            type="url"
+            placeholder="https://www.youtube.com/watch?v=..."
+            value={videoUrl}
+            onChange={(e) => setVideoUrl(e.target.value)}
+          />
+          <span className="field-note">
+            自分の演奏を見てもらえると、話が早く進みます
+          </span>
+        </label>
+
+        {/* 入力したURLが正しいか、その場で確認できるようにする */}
+        {videoUrl && !getYoutubeEmbedUrl(videoUrl) && (
+          <p className="error-text">
+            このURLからは動画を認識できませんでした。YouTubeの通常のURLを入力してください。
+          </p>
+        )}
+        {getYoutubeEmbedUrl(videoUrl) && (
+          <div className="youtube-embed">
+            <iframe
+              src={getYoutubeEmbedUrl(videoUrl)}
+              title="演奏動画のプレビュー"
+              allowFullScreen
+            />
+          </div>
+        )}
+
         <label>
           好きなバンド（任意）
           <textarea

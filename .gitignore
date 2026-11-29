@@ -4,3 +4,69 @@
 
 # Claude Code のローカル設定（このサーバー固有の設定なので共有しない）
 .claude/settings.local.json
+
+# ---- 以下、GitHub公開用の二重防御として追加 ----
+
+# 環境変数ファイル（実際の接続情報。見本の .env.local.example だけは追跡する）
+.env
+.env.*
+!.env.example
+!.env.local.example
+
+# 鍵・証明書（絶対にコミットしない）
+*.pem
+*.key
+*.ppk
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+id_ecdsa*
+*.crt
+*.cer
+
+# 依存パッケージ（package.json / package-lock.json から復元できるので不要）
+node_modules/
+.pnp
+.pnp.js
+
+# Python仮想環境（将来Pythonを足したとき用）
+venv/
+.venv/
+env/
+ENV/
+__pycache__/
+*.py[cod]
+
+# ログ・ビルド出力・キャッシュ
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.next/
+out/
+build/
+dist/
+coverage/
+.cache/
+.turbo/
+.vercel
+
+# ローカルDB・データダンプ
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+*.sql.gz
+
+# OS / エディタが作る一時ファイル
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.vscode/

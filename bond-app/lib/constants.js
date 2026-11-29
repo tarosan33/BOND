@@ -28,6 +28,16 @@ export const PURPOSE_OPTIONS = [
   "どちらでも",
 ];
 
+// 演奏の経験年数。プロフィールで使う。
+// 「腕が伝わらない」「経験の合わない相手から連絡が来る」を減らすための項目。
+export const EXPERIENCE_OPTIONS = [
+  "1年未満",
+  "1〜3年",
+  "3〜5年",
+  "5〜10年",
+  "10年以上",
+];
+
 // 活動の頻度。ここが合わないと、組んでも続かないことが多い。
 export const FREQUENCY_OPTIONS = [
   "月1回程度",
