@@ -3,6 +3,7 @@
 // ここに置いたもの（NavBar・globals.css）は、どのページを開いても必ず表示される。
 
 import "./globals.css";
+import Link from "next/link";
 import NavBar from "./components/NavBar";
 
 export const metadata = {
@@ -16,6 +17,9 @@ export default function RootLayout({ children }) {
       <body>
         <NavBar />
         <main className="page-container">{children}</main>
+        <footer className="page-container"><nav aria-label="サービスについて">
+          <Link href="/terms">利用規約</Link>　<Link href="/privacy">プライバシーポリシー</Link>　<Link href="/account/delete">退会手続き</Link>
+        </nav></footer>
       </body>
     </html>
   );

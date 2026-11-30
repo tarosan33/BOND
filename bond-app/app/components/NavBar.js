@@ -23,6 +23,7 @@ import {
   getMySentApplicationStatuses,
   getLatestNewApplication,
 } from "@/lib/applications";
+import { getBlockedUserIds } from "@/lib/blocks";
 import Toast from "@/app/components/Toast";
 
 export default function NavBar() {
@@ -71,12 +72,13 @@ export default function NavBar() {
     let isCancelled = false;
 
     async function checkUnread() {
+      const blockedIds = await getBlockedUserIds(user.id);
       const applicationIds = await getMyApplicationIds(user.id);
-      const unreadIds = await getUnreadApplicationIds(user.id, applicationIds);
+      const unreadIds = await getUnreadApplicationIds(user.id, applicationIds, blockedIds);
 
       const lastReadAt = await getApplicationsLastReadAt(user.id);
-      const newCount = await getNewApplicationCount(user.id, lastReadAt);
-      const sentStatuses = await getMySentApplicationStatuses(user.id);
+      const newCount = await getNewApplicationCount(user.id, lastReadAt, blockedIds);
+      const sentStatuses = await getMySentApplicationStatuses(user.id, blockedIds);
 
       if (!isCancelled) {
         // 前回と見比べて、変化があったものだけ通知する。
@@ -96,7 +98,7 @@ export default function NavBar() {
         ) {
           // 「誰から・どの募集に」届いたのかまで出す。
           // 件数だけだと、何が起きたのか分からないため。
-          const latest = await getLatestNewApplication(user.id, lastReadAt);
+          const latest = await getLatestNewApplication(user.id, lastReadAt, blockedIds);
           message = latest
             ? `${latest.applicantName}さん${
                 latest.applicantPart ? `（${latest.applicantPart}）` : ""

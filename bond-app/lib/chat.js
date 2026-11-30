@@ -35,7 +35,7 @@ export async function getMyApplicationIds(userId) {
 // 渡された参加希望IDのうち、未読（相手からのメッセージで、まだ自分の
 // 既読時刻（chat_reads.last_read_at）より後に届いているもの）が
 // あるものだけをSetにして返す。
-export async function getUnreadApplicationIds(userId, applicationIds) {
+export async function getUnreadApplicationIds(userId, applicationIds, blockedIds = []) {
   if (applicationIds.length === 0) return new Set();
 
   const { data: readRows } = await supabase
@@ -50,12 +50,13 @@ export async function getUnreadApplicationIds(userId, applicationIds) {
 
   const { data: messageRows } = await supabase
     .from("messages")
-    .select("application_id, created_at")
+    .select("application_id, created_at, sender_id")
     .in("application_id", applicationIds)
     .neq("sender_id", userId);
 
   const unread = new Set();
   for (const message of messageRows ?? []) {
+    if (blockedIds.includes(message.sender_id)) continue;
     const lastReadAt = lastReadAtById.get(message.application_id);
     if (!lastReadAt || message.created_at > lastReadAt) {
       unread.add(message.application_id);
