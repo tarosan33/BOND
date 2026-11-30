@@ -64,7 +64,7 @@ export async function markPartFilled(postId, part) {
 // 自分の募集に届いた「いちばん新しい参加希望」の内容を返す。
 // 通知に「誰から・どの募集に」届いたのかを出すために使う。
 // 対象がなければ null を返す。
-export async function getLatestNewApplication(userId, lastReadAt) {
+export async function getLatestNewApplication(userId, lastReadAt, blockedIds = []) {
   const { data: myPosts } = await supabase
     .from("recruit_posts")
     .select("id, title")
@@ -80,6 +80,9 @@ export async function getLatestNewApplication(userId, lastReadAt) {
     .order("created_at", { ascending: false })
     .limit(1);
 
+  if (blockedIds.length) {
+    query = query.not("applicant_id", "in", `(${blockedIds.join(",")})`);
+  }
   if (lastReadAt) {
     query = query.gt("created_at", lastReadAt);
   }
@@ -108,13 +111,14 @@ export async function getLatestNewApplication(userId, lastReadAt) {
 // 自分が送った参加希望の「今の状態」を { 参加希望ID: 状態 } の形で返す。
 // ナビゲーションバーがこれを数秒おきに取得し、前回と見比べて
 // 「返事が来た」ことに気づくために使う。
-export async function getMySentApplicationStatuses(userId) {
+export async function getMySentApplicationStatuses(userId, blockedIds = []) {
   const { data } = await supabase
     .from("applications")
-    .select("id, status")
+    .select("id, status, recruit_posts(user_id)")
     .eq("applicant_id", userId);
 
-  return new Map((data ?? []).map((row) => [row.id, row.status ?? "pending"]));
+  const visible = (data ?? []).filter((row) => !blockedIds.includes(row.recruit_posts?.user_id));
+  return new Map(visible.map((row) => [row.id, row.status ?? "pending"]));
 }
 
 // ログイン中のユーザーが最後に "/applications" を開いて確認した時刻を返す。
@@ -132,7 +136,7 @@ export async function getApplicationsLastReadAt(userId) {
 // 自分の募集に届いた参加希望のうち、lastReadAt より後に届いたものの件数を返す。
 // lastReadAt が null（まだ一度も確認したことがない）の場合は、
 // これまで届いた分すべてを「新着」として扱う。
-export async function getNewApplicationCount(userId, lastReadAt) {
+export async function getNewApplicationCount(userId, lastReadAt, blockedIds = []) {
   const { data: myPosts } = await supabase
     .from("recruit_posts")
     .select("id")
@@ -142,6 +146,9 @@ export async function getNewApplicationCount(userId, lastReadAt) {
   if (myPostIds.length === 0) return 0;
 
   let query = supabase.from("applications").select("id").in("post_id", myPostIds);
+  if (blockedIds.length) {
+    query = query.not("applicant_id", "in", `(${blockedIds.join(",")})`);
+  }
   if (lastReadAt) {
     query = query.gt("created_at", lastReadAt);
   }

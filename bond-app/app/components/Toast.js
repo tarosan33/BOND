@@ -8,15 +8,20 @@
 // 見落とされないよう、下からせり上がる動きを付けている。
 // （動きを減らす設定にしている人には、CSS側で動きを出さないようにしている）
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 
 export default function Toast({ message, onDone, href }) {
+  const onDoneRef = useRef(onDone);
+  useEffect(() => {
+    onDoneRef.current = onDone;
+  }, [onDone]);
+
   useEffect(() => {
     if (!message) return;
-    const timerId = setTimeout(onDone, 4500);
+    const timerId = setTimeout(() => onDoneRef.current(), 4500);
     return () => clearTimeout(timerId);
-  }, [message, onDone]);
+  }, [message]);
 
   if (!message) return null;
 
